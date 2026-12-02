@@ -7,6 +7,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 
 - GitHub Actions workflow `tests.yml`: the tests of the release tools (`tests/`, no GPU) run on every push and pull request.
+- GPU checks in `tests/gpu/`, run by hand on real gfx1030 cards with one command: the standalone kernels, the kernels of the patch against float64 references at production shapes (fused Gated DeltaNet decode, int4 decode attention, W4A16 and W4A8 linear layers, `lm_head`, MoE), the pytest files carried by the patch, all-reduce through host memory between two cards, and a running server (smoke test, long-context recall, perplexity of two fixed texts). Hosts without the cards skip them with the reason. The recorded runs of 2 Dec 2026 are in `tests/gpu/RESULTS.md`.
+
+### Known issues
+
+- KI-40: on a host with two CPU sockets and automatic NUMA balancing, a start can hang while a rank loads the weights. Workaround: `numactl --cpunodebind=N --preferred=N ./serve.sh PRESET`.
 
 ## 0.1.0 - 2026-11-05
 
