@@ -2,6 +2,12 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). Before 1.0.0, presets, scripts and switches can change between minor versions.
 
+## Unreleased
+
+### Added
+
+- GitHub Actions workflow `tests.yml`: the tests of the release tools (`tests/`, no GPU) run on every push and pull request.
+
 ## 0.1.0 - 2026-11-05
 
 First public release. A patch against vLLM `c296851a7d`, with an installer, presets for five models, and all measurements.

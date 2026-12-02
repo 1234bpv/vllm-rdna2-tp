@@ -1,5 +1,7 @@
 # vLLM on RDNA2: 60+ tokens/s on long contexts with two consumer AMD cards
 
+[![tests](https://github.com/1234bpv/vllm-rdna2-tp/actions/workflows/tests.yml/badge.svg)](https://github.com/1234bpv/vllm-rdna2-tp/actions/workflows/tests.yml)
+
 A fork of [vLLM](https://github.com/vllm-project/vllm) that serves current quantized LLMs on two consumer AMD RDNA2 cards
 (RX 6800, RX 6800 XT; chip gfx1030) with tensor parallelism. **Qwen3.8-27B with MTP decodes at 60+ tokens/s with a prompt of
 125,000 tokens in a context window of 262,144 tokens, with the GPU clock limited to an economical 1600 MHz.** The speed comes

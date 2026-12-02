@@ -1,0 +1,29 @@
+name: tests
+
+# Tests of the release tools: no GPU, no network, standard library only.
+# The GPU checks in tests/gpu/ are not run here: they need real gfx1030 cards,
+# and a self-hosted runner on a public repository would run code from any
+# pull request on that machine.
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tools:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Tests of the release tools
+        run: timeout 900 python3 -B -I -m unittest discover -s tests -v
