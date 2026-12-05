@@ -186,7 +186,7 @@ This table says what has been checked for version 0.1.0 and what has not.
 |---|---|
 | The patch applied to upstream commit `c296851a7d` gives exactly the release tree | Verified: the tree hash matches `ac6a7c2b83b9` |
 | Install, start and stop scripts: logic, failure paths, safety rules | Verified by `tests/` with stubs, without GPUs. Since 2 Dec 2026 GitHub Actions runs them on every push and pull request |
-| Kernels and the server on real cards | Verified on 2 Dec 2026 by [`tests/gpu/`](tests/gpu/README.md) on a fresh install of 0.1.0, twice: kernels against float64 references, the kernel tests carried by the patch, all-reduce between two cards, and perplexity and long-context recall on Qwen3.8-27B. Numbers and limits: [tests/gpu/RESULTS.md](tests/gpu/RESULTS.md). Only this machine; the start needed NUMA binding (KI-40) |
+| Kernels and the server on real cards | Verified on 2 Dec 2026 by [`tests/gpu/`](tests/gpu/README.md) on a fresh install of 0.1.0, twice: kernels against float64 references, the kernel tests carried by the patch, all-reduce between two cards, and perplexity and long-context recall on Qwen3.8-27B. Numbers and limits: [tests/gpu/RESULTS.md](tests/gpu/RESULTS.md). Only this machine; the start needed NUMA binding, which `serve.sh` has done by itself since then (KI-40) |
 | Result tables match the measurement records | Verified: `python3 results/make_tables.py --check` |
 | Weights named below are public and not gated | Verified on 4 Nov 2026 through the Hugging Face API |
 | `scripts/add-mtp-head.py` against the public repositories | Verified on 4 Nov 2026: 15 tensors, 464 MiB; a repeated run changes nothing. Serving the result on the release tree was not run |

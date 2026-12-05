@@ -9,6 +9,9 @@
 # is stopped with stop.sh (never SIGKILL), the driver is probed, and the next
 # attempt starts. --foreground execs the server once, with no retries, for systemd.
 #
+# On a host with several NUMA nodes the server is bound to the node of the cards with
+# numactl (--numa): without the binding a start can hang there (KNOWN_ISSUES.md, KI-40).
+#
 # Exit: 0  the server answers (or --list, --print-command, --help)
 #       2  bad call, unknown preset, or a preset requirement is missing
 #       3  not installed (no .installed-* marker; run install.sh)
@@ -30,6 +33,7 @@ ARG_GPUS=
 ARG_TOOLS=
 ARG_VISION=
 ARG_OFFLOAD=
+ARG_NUMA=auto
 KILL_STUCK=0
 TRIES=3
 START_TIMEOUT=1200
@@ -61,6 +65,8 @@ Starts the vLLM server for PRESET (a file in presets/). Options override the pre
   --tools, --no-tools  automatic tool choice (default on)
   --vision, --no-vision  vision inputs (default from the preset)
   --offload-gb N       KV offload to host RAM, N GiB (0 = off)
+  --numa auto|off|N    bind the server to a NUMA node with numactl. auto (default): on a
+                       host with several nodes, the node that all cards are on
   --tries N            attempts before giving up (default 3)
   --kill-stuck         between attempts, remove a rank that survives stop.sh with
                        kill-stuck-rank.sh --force (SIGKILL, see its --help). Off by default
@@ -162,6 +168,12 @@ while [ $# -gt 0 ]; do
             need_value "$@"
             [[ $2 =~ ^[0-9]+$ ]] || bad_value --offload-gb "must be a non-negative integer"
             ARG_OFFLOAD=$2
+            shift 2
+            ;;
+        --numa)
+            need_value "$@"
+            [[ $2 =~ ^(auto|off|[0-9]+)$ ]] || bad_value --numa "must be auto, off or a node number"
+            ARG_NUMA=$2
             shift 2
             ;;
         --kill-stuck)
@@ -324,6 +336,66 @@ if [ "$MTP" = 1 ] && [ "$P_MTP_NEEDS_HEAD" = 1 ]; then
     fi
 fi
 
+# NUMA binding. With automatic NUMA balancing on a host with several nodes, the kernel
+# moves the pages of the worker processes between the nodes; a rank then spends its time
+# in svm_range_restore_work and the start hangs (KI-40). The server is therefore started
+# under numactl on the node of the cards. NUMA_WRAP is empty when nothing is bound.
+NUMA_WRAP=()
+NUMA_NOTE=
+numa_setup() {
+    local sysfs=${RR_SYSFS:-/sys} node="" f value nodes=0 unknown=0
+    for f in "$sysfs"/devices/system/node/node[0-9]*; do
+        [ -e "$f" ] && nodes=$((nodes + 1))
+    done
+    case $ARG_NUMA in
+        off)
+            NUMA_NOTE="not bound (--numa off)"
+            return 0
+            ;;
+        auto)
+            if [ "$nodes" -le 1 ]; then
+                NUMA_NOTE="not bound (one NUMA node)"
+                return 0
+            fi
+            for f in "$sysfs"/bus/pci/drivers/amdgpu/*/numa_node; do
+                [ -r "$f" ] || continue
+                value=$(cat "$f" 2>/dev/null)
+                if ! [[ $value =~ ^[0-9]+$ ]]; then
+                    unknown=1
+                elif [ -z "$node" ]; then
+                    node=$value
+                elif [ "$node" != "$value" ]; then
+                    unknown=1
+                fi
+            done
+            if [ "$unknown" = 1 ] || [ -z "$node" ]; then
+                rr_warn "this host has $nodes NUMA nodes and the cards do not report one common node, so the server is not bound; a start can hang (KI-40). Pass --numa N to bind it, or --numa off to silence this"
+                NUMA_NOTE="not bound (no common node of the cards)"
+                return 0
+            fi
+            if ! command -v numactl >/dev/null 2>&1; then
+                rr_warn "this host has $nodes NUMA nodes and numactl is not installed, so the server is not bound to node $node; a start can hang (KI-40). Install numactl, or pass --numa off to silence this"
+                NUMA_NOTE="not bound (numactl not found)"
+                return 0
+            fi
+            ;;
+        *)
+            node=$ARG_NUMA
+            if [ ! -e "$sysfs/devices/system/node/node$node" ]; then
+                rr_error "--numa $node: this host has no NUMA node $node (see --help)"
+                exit 2
+            fi
+            if ! command -v numactl >/dev/null 2>&1; then
+                rr_error "--numa $node needs numactl, which is not installed"
+                exit 2
+            fi
+            ;;
+    esac
+    NUMA_WRAP=(numactl "--cpunodebind=$node" "--preferred=$node")
+    NUMA_NOTE="node $node (numactl)"
+}
+numa_setup
+
 # Command pieces, built once and used by --print-command and by the launch.
 ENV_PAIRS=()
 SERVE_ARGS=()
@@ -352,7 +424,7 @@ build_command() {
     fi
     ENV_PAIRS+=("VLLM_REASONEND_GRACE=$P_REASON_GRACE")
 
-    SERVE_ARGS=("$RR_VENV/bin/vllm" serve "$MODEL"
+    SERVE_ARGS=("${NUMA_WRAP[@]}" "$RR_VENV/bin/vllm" serve "$MODEL"
         --served-model-name "$P_SERVED_NAME" --disable-custom-all-reduce --dtype float16
         --max-model-len "$CTX" --kv-cache-dtype "$KV" --gpu-memory-utilization "$UTIL"
         --max-num-seqs "$MAXSEQ" --max-num-batched-tokens "$P_BATCHTOK"
@@ -410,7 +482,7 @@ print_command() {
         q=$(rr_quote_one "$tok")
         if [ "$idx" = 0 ]; then
             out=$q
-        elif [[ $tok == --* ]]; then
+        elif [[ $tok == --* ]] && [ "$idx" -ge "${#NUMA_WRAP[@]}" ]; then
             out+=" \\"$'\n'"  $q"
         else
             out+=" $q"
@@ -608,6 +680,7 @@ print_summary() {
         echo "MTP:       off"
     fi
     if [ "$VISION" = 1 ]; then echo "vision:    on"; else echo "vision:    off"; fi
+    echo "NUMA:      $NUMA_NOTE"
     echo "endpoint:  $(server_url)"
 }
 

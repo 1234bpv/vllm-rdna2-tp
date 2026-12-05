@@ -18,6 +18,8 @@ Rules that every helper here keeps:
   the pip build-dependency step leave no ninja behind.
 - the python stub answers the sysconfig query of doctor.sh from state/pyinclude/Python.h,
   which exists by default (python3.12-dev installed); a test removes it to get a FAIL.
+- serve.sh reads the NUMA layout from RR_SYSFS, which points at an empty directory of the
+  sandbox: one node, no binding. A test that wants nodes and cards calls Sandbox.numa().
 """
 
 import json
@@ -397,8 +399,9 @@ class Sandbox:
         self.state = self.root / "state"
         self.tmp = self.root / "tmp"
         self.calls_file = self.root / "calls.log"
+        self.sysfs = self.root / "sys"          # RR_SYSFS: NUMA nodes and amdgpu devices
         for directory in (self.home, self.rdh, self.rocm / "bin", self.stubs, self.tpl,
-                          self.state, self.tmp):
+                          self.state, self.tmp, self.sysfs):
             directory.mkdir(parents=True, exist_ok=True)
         self.calls_file.touch()
         self.procs = []
@@ -432,6 +435,15 @@ class Sandbox:
     # ----- state ----------------------------------------------------------------------
     def set(self, name, value):
         write_text(self.state / name, str(value))
+
+    def numa(self, nodes, card_nodes):
+        """Fake sysfs: `nodes` NUMA nodes, and one amdgpu device per entry of card_nodes whose
+        numa_node file holds that entry (an int, or text such as "-1")."""
+        for node in range(nodes):
+            (self.sysfs / "devices" / "system" / "node" / f"node{node}").mkdir(parents=True, exist_ok=True)
+        for index, value in enumerate(card_nodes):
+            write_text(self.sysfs / "bus" / "pci" / "drivers" / "amdgpu" / f"0000:0{index + 4}:00.0"
+                       / "numa_node", f"{value}\n")
 
     def seq(self, name, values):
         """Modes for successive calls of a stub; the last one repeats."""
@@ -469,6 +481,7 @@ class Sandbox:
             "RT_REAL_SLEEP": msys(REAL_SLEEP),
             "RT_TPL": msys(self.tpl),
             "RT_MAX_LIFE": "120",
+            "RR_SYSFS": msys(self.sysfs),
         })
         if extra:
             env.update(extra)

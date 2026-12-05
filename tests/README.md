@@ -55,6 +55,12 @@ an installation was running on it, and twice on GitHub Actions (`ubuntu-latest`,
     Ran 380 tests in 353.248s
     OK (skipped=10)
 
+With the 19 tests of `test_serve_numa.py`, added the same day, on the reference machine (which has
+`numactl`, so two of them are skipped there):
+
+    Ran 399 tests in 369.344s
+    OK (skipped=12)
+
 Two tests in `test_serve_launch.py` can be flaky on Linux. The cause is not established, and neither failed
 in the four runs of 2026-12-02:
 
@@ -80,6 +86,7 @@ Do not run the full set while a vLLM server is running on the same machine.
 | `test_install.py` | `install.sh`: steps, git calls (`checkout`, `clean -fdx`, `apply`), leftovers of an earlier run, build environment and its PATH, ninja check after install, `--python` without `Python.h`, failure codes, dry run (PATH printed as `$PATH`), `--force`, Python versions |
 | `test_serve_args.py` | `serve.sh`: presets, options, `--print-command` (PATH line as `"$PATH"`), reasoning and tool settings, parallel sizes after `--` |
 | `test_serve_launch.py` | `serve.sh`: startup, PATH of the started server, probe, retries, driver checks, PID file, `--foreground`, `clean_shm` |
+| `test_serve_numa.py` | `serve.sh --numa`: binding to the NUMA node of the cards through `numactl` in `--print-command`, in a background start and with `--foreground`; one node, cards on different nodes, an unreported node, a missing `numactl`, an explicit node, bad values; `stop.sh` finds a server started through `numactl` |
 | `test_stop.py` | `stop.sh`: process identity (vLLM by command line, worker rank, process group), a group that cannot be read, a process of another user, SIGTERM only, timeout, survivors |
 | `test_stop_zombie.py` | `stop.sh`, `alive()`: a zombie leader after SIGTERM, a zombie leader with a live group member, a zombie with live threads (stat `Zl`), a `ps` that does not answer (falls back to `kill -0`) |
 | `test_doctor.py` | `scripts/doctor.sh`: each check, python-dev and ninja checks, thresholds, gpu-count without a gfx1030 device (rocminfo error on stderr), JSON output, exit codes |
@@ -104,6 +111,7 @@ Do not run the full set while a vLLM server is running on the same machine.
 | `install.sh` | `test_install.py` | 44 |
 | `serve.sh`: arguments, presets, `--print-command` (PATH line), MTP head, `--list`, `--help` | `test_serve_args.py` | 30 |
 | `serve.sh`: launch, PATH of the server, readiness, probe, retries, driver gate, `--foreground` | `test_serve_launch.py` | 27 |
+| `serve.sh`: NUMA binding (`--numa`), through a private sysfs tree | `test_serve_numa.py` | 19 |
 | `stop.sh` | `test_stop.py` | 14 |
 | `stop.sh`: zombie leader, its group, `Zl`, `ps` unavailable | `test_stop_zombie.py` | 7 |
 | `scripts/doctor.sh` | `test_doctor.py` | 39 |
@@ -129,6 +137,7 @@ outside `tests/`. The shell scans and the unit-file scan skip `src/`; the Python
 | Test | Reason |
 |---|---|
 | `test_serve_launch.py::test_unowned_shm_regions_are_removed_and_held_ones_kept` | `clean_shm` works on the real `/dev/shm`. On Windows (Git Bash) that directory is shared with the host, so the test is skipped there. It runs on Linux. |
+| `test_serve_numa.py`: `test_missing_numactl_is_a_warning_in_automatic_mode`, `test_numa_node_without_numactl_is_exit_2` | Need a host without `numactl`: the stubs are placed before the caller's PATH and cannot hide a program that is installed. They run on GitHub Actions. |
 | `test_stop.py::test_group_member_named_vllm_makes_the_group_a_vllm_process` | Needs `pgrep` and process groups: procps on Linux; Git Bash has neither. It runs on Linux when `pgrep` is installed. |
 | `test_stop.py::test_group_without_its_leader_or_members_is_code1_and_keeps_the_pid_file` | A group whose leader has exited needs POSIX process groups; Git Bash does not reproduce that state. It runs on Linux. |
 | `test_stop.py::test_vllm_process_of_another_user_is_code1_and_keeps_the_pid_file` | Needs root on POSIX: root starts a vLLM-named process and an unprivileged account runs `stop.sh`, because `kill -0` of that process fails for that account. Skipped in every other case. |
@@ -145,6 +154,10 @@ Where the tests have to choose a value, the choice is fixed as follows. A choice
 its test when the behaviour is changed on purpose.
 
 - `--tries 0` and `--start-timeout 0` are usage errors (exit 2) for `serve.sh`.
+- `serve.sh --numa auto` binds only when all amdgpu devices report the same NUMA node and the host has more than
+  one node. It does not map `--gpus` indices to PCI devices: a card that is not used by the server still counts.
+  A missing `numactl` is a warning in `auto` and exit 2 for `--numa N`. The layout is read from `RR_SYSFS`
+  (default `/sys`), which the harness points at an empty directory, so no other test depends on the host.
 - `--kv int4` and `--kv int8` are passed to vLLM as `int4_per_token_head` and `int8_per_token_head`;
   `--kv auto` is passed through unchanged.
 - The offload option is checked through `--offload-gb` only. The name of the byte-size key in the

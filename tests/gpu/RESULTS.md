@@ -30,7 +30,9 @@ Each of the two test commands ran twice. `VLLM_RDNA2_HOME` pointed at the instal
 
 The server was started under `numactl` because the first start of the day, without it, hung while
 a rank loaded the weights ([KNOWN_ISSUES.md](../../docs/KNOWN_ISSUES.md), KI-40). One start
-without binding and two with it: the evidence for the cause is thin.
+without binding and two with it: the evidence for the cause is thin. `serve.sh` was changed after
+these runs to do this binding itself (`--numa`); one more start that day, through that change,
+worked (`NUMA: node 0 (numactl)`, the probe answered in 1.1 s).
 
 ## Summary
 

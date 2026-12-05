@@ -38,6 +38,7 @@ To see the result without starting anything:
 | `--vision`, `--no-vision` | Image and video inputs | From the preset |
 | `--offload-gb N` | KV offload to host memory, in GiB. `0` is off | `0` |
 | `--tries N` | Attempts before giving up | `3` |
+| `--numa auto\|off\|N` | Bind the server to a NUMA node with `numactl --cpunodebind=N --preferred=N`. `auto`: on a host with several NUMA nodes, the node that every amdgpu device reports; no binding on a host with one node, when the cards are on different nodes, or without `numactl` (the last two with a warning). See KI-40 | `auto` |
 | `--kill-stuck` | Between attempts, remove a rank that survives `stop.sh` with `kill-stuck-rank.sh --force` (SIGKILL, behind checks of the kernel log) | Off |
 | `--start-timeout S` | Seconds one attempt may take to answer | `1200` |
 | `--no-probe` | Do not send the first chat request after startup | The probe is sent |
