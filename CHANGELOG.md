@@ -2,6 +2,19 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). Before 1.0.0, presets, scripts and switches can change between minor versions.
 
+## Unreleased
+
+### Added
+
+- GitHub Actions workflow `tests.yml`: the tests of the release tools (`tests/`, no GPU) run on every push and pull request.
+- GPU checks in `tests/gpu/`, run by hand on real gfx1030 cards with one command: the standalone kernels, the kernels of the patch against float64 references at production shapes (fused Gated DeltaNet decode, int4 decode attention, W4A16 and W4A8 linear layers, `lm_head`, MoE), the pytest files carried by the patch, all-reduce through host memory between two cards, and a running server (smoke test, long-context recall, perplexity of two fixed texts). Hosts without the cards skip them with the reason. The recorded runs of 2 Dec 2026 are in `tests/gpu/RESULTS.md`.
+
+- `serve.sh --numa auto|off|N`: on a host with several NUMA nodes the server is started under `numactl --cpunodebind=N --preferred=N` on the node of the cards (default `auto`). It needs `numactl`; without it, or when the cards are on different nodes, `serve.sh` warns and starts unbound.
+
+### Fixed
+
+- KI-40: on a host with two CPU sockets and automatic NUMA balancing, a start could hang while a rank loaded the weights. `serve.sh` now binds the server to the NUMA node of the cards. Seen on 2 Dec 2026: one start without binding hung, three with binding worked (the last one through `--numa auto`).
+
 ## 0.1.0 - 2026-11-05
 
 First public release. A patch against vLLM `c296851a7d`, with an installer, presets for five models, and all measurements.

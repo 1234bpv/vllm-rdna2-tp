@@ -104,7 +104,7 @@ Compare with `./serve.sh PRESET --print-command`, and then:
 |---|---|
 | Is the server on the expected GPU clock? `rocm-smi --showclocks`. The published numbers are at 1600 MHz | A tuning daemon can change clocks. One such daemon cut generation by 26 % with a memory clock above 1000 MHz on the reference machine. Not confirmed on other cards |
 | `rocm-smi --showtemp`: junction temperature | Consumer cards reduce the clock under sustained load |
-| `cat /proc/sys/kernel/numa_balancing`. `sudo sysctl -w kernel.numa_balancing=0` if you accept the change | RCCL names it as a source of variability |
+| `cat /proc/sys/kernel/numa_balancing`. `sudo sysctl -w kernel.numa_balancing=0` if you accept the change | RCCL names it as a source of variability. On a host with two CPU sockets it can also stop a start or collapse decode speed: KI-40 |
 | MTP with many streams | KI-16 |
 | Do you measure with `usage` tokens over one shared time window? | Stream fragments and per-thread timers mislead. Use `bench/kv-concurrency.py` |
 | Are you profiling under full CUDA graphs? | Profiles were up to four times too large in that mode. Confirm with an A/B of a switch |

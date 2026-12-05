@@ -14,6 +14,9 @@ From the release root:
 
     timeout 900 python3 -B -I -m unittest discover -s tests -v
 
+GitHub Actions runs this command on every push and pull request (`.github/workflows/tests.yml`,
+`ubuntu-latest`, Python 3.12).
+
 On Windows the interpreter is usually named `python`; use that name in the same command.
 The tests use the standard library only. Bash is required for the shell tools; on Windows
 the harness finds the bash that ships with Git for Windows. Every subprocess has a time limit
@@ -37,10 +40,31 @@ The full current set, 380 tests, was run only on Windows (below).
 On Linux, the `--force` code with the previous tests gave 3 failures out of 369. Two were expected, a missing
 flag table entry and the ban on SIGKILL, and the new tests cover them.
 
-Two tests in `test_serve_launch.py` can be flaky on Linux. The cause is not established:
+The full current set on Linux, on 2026-12-02 at commit `8770798`: twice on the reference machine while
+an installation was running on it, and twice on GitHub Actions (`ubuntu-latest`, Python 3.12):
+
+    Ran 380 tests in 363.975s
+    OK (skipped=10)
+
+    Ran 380 tests in 363.699s
+    OK (skipped=10)
+
+    Ran 380 tests in 353.344s
+    OK (skipped=10)
+
+    Ran 380 tests in 353.248s
+    OK (skipped=10)
+
+With the 19 tests of `test_serve_numa.py`, added the same day, on the reference machine on 2026-12-05:
+
+    Ran 399 tests in 367.062s
+    OK (skipped=10)
+
+Two tests in `test_serve_launch.py` can be flaky on Linux. The cause is not established, and neither failed
+in the four runs of 2026-12-02:
 
 - `test_process_exit_fails_attempt` failed once (`1 != 2` starts). It passed in 3 of 3 runs alone and in both
-  full runs above.
+  full runs of 2026-11-05.
 - `test_driver_failure_after_failed_attempt_is_code4` failed once (`0 != 1` starts), in the run with 3 failures.
 
 On Windows 11 with Python 3.12.6 and the bash of Git for Windows, with the command above and
@@ -57,9 +81,11 @@ Do not run the full set while a vLLM server is running on the same machine.
 | File | Covers |
 |---|---|
 | `_support.py` | Harness: sandbox, stubs, process helpers. Not a test module. |
+| `gpu/` | Checks on real gfx1030 cards, with their own command and README: [gpu/README.md](gpu/README.md). Not part of the command above |
 | `test_install.py` | `install.sh`: steps, git calls (`checkout`, `clean -fdx`, `apply`), leftovers of an earlier run, build environment and its PATH, ninja check after install, `--python` without `Python.h`, failure codes, dry run (PATH printed as `$PATH`), `--force`, Python versions |
 | `test_serve_args.py` | `serve.sh`: presets, options, `--print-command` (PATH line as `"$PATH"`), reasoning and tool settings, parallel sizes after `--` |
 | `test_serve_launch.py` | `serve.sh`: startup, PATH of the started server, probe, retries, driver checks, PID file, `--foreground`, `clean_shm` |
+| `test_serve_numa.py` | `serve.sh --numa`: binding to the NUMA node of the cards through `numactl` in `--print-command`, in a background start and with `--foreground`; one node, cards on different nodes, an unreported node, a missing `numactl`, an explicit node, bad values; `stop.sh` finds a server started through `numactl` |
 | `test_stop.py` | `stop.sh`: process identity (vLLM by command line, worker rank, process group), a group that cannot be read, a process of another user, SIGTERM only, timeout, survivors |
 | `test_stop_zombie.py` | `stop.sh`, `alive()`: a zombie leader after SIGTERM, a zombie leader with a live group member, a zombie with live threads (stat `Zl`), a `ps` that does not answer (falls back to `kill -0`) |
 | `test_doctor.py` | `scripts/doctor.sh`: each check, python-dev and ninja checks, thresholds, gpu-count without a gfx1030 device (rocminfo error on stderr), JSON output, exit codes |
@@ -84,6 +110,7 @@ Do not run the full set while a vLLM server is running on the same machine.
 | `install.sh` | `test_install.py` | 44 |
 | `serve.sh`: arguments, presets, `--print-command` (PATH line), MTP head, `--list`, `--help` | `test_serve_args.py` | 30 |
 | `serve.sh`: launch, PATH of the server, readiness, probe, retries, driver gate, `--foreground` | `test_serve_launch.py` | 27 |
+| `serve.sh`: NUMA binding (`--numa`), through a private sysfs tree | `test_serve_numa.py` | 19 |
 | `stop.sh` | `test_stop.py` | 14 |
 | `stop.sh`: zombie leader, its group, `Zl`, `ps` unavailable | `test_stop_zombie.py` | 7 |
 | `scripts/doctor.sh` | `test_doctor.py` | 39 |
@@ -125,6 +152,12 @@ Where the tests have to choose a value, the choice is fixed as follows. A choice
 its test when the behaviour is changed on purpose.
 
 - `--tries 0` and `--start-timeout 0` are usage errors (exit 2) for `serve.sh`.
+- `serve.sh --numa auto` binds only when all amdgpu devices report the same NUMA node and the host has more than
+  one node. It does not map `--gpus` indices to PCI devices: a card that is not used by the server still counts.
+  A missing `numactl` is a warning in `auto` and exit 2 for `--numa N`. The layout is read from `RR_SYSFS`
+  (default `/sys`), which the harness points at an empty directory, so no other test depends on the host.
+  The program is `RR_NUMACTL` (default `numactl`); the tests stage a missing `numactl` with a name that
+  does not exist.
 - `--kv int4` and `--kv int8` are passed to vLLM as `int4_per_token_head` and `int8_per_token_head`;
   `--kv auto` is passed through unchanged.
 - The offload option is checked through `--offload-gb` only. The name of the byte-size key in the
@@ -163,8 +196,11 @@ its test when the behaviour is changed on purpose.
 
 ## Not covered
 
-- Real GPUs, ROCm, the driver and kernel behaviour: nothing here loads a model or runs a kernel.
-- A real `vllm serve`, real `hf download` from the network, real weight conversion.
+- Real GPUs, ROCm, the driver and kernel behaviour: nothing in this directory loads a model or runs a
+  kernel. The checks in [gpu/](gpu/README.md) do that on real cards; they are run by hand, and their last
+  recorded runs are in [gpu/RESULTS.md](gpu/RESULTS.md).
+- A real `vllm serve` started by the tests (the GPU checks use a server that is already running), real
+  `hf download` from the network, real weight conversion.
 - `systemd`: the unit file is checked as text, it is never installed or started.
 - A real GPU rank stuck in the driver: `kill-stuck-rank.sh` is tested with ordinary processes
   whose command lines carry the `VLLM::Worker`, `VLLM::EngineCore` and `vllm serve` names.
@@ -189,7 +225,7 @@ its test when the behaviour is changed on purpose.
   POSIX, and the second only as root. On Windows both tests are skipped, so no test checks those branches
   there.
 - The kernels under `kernels/` and the C++/HIP sources under `src/` (only `src/` file copies
-  against the patch are checked).
+  against the patch are checked here; [gpu/](gpu/README.md) builds and runs the kernels on a card).
 - Whether the full build of vLLM succeeds: `install.sh` is tested with stubbed `pip`, `git`
   and build commands, so no real build runs.
 
