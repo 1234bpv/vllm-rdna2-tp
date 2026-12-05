@@ -8,9 +8,10 @@ The numactl stub logs its call and runs the command it was given.
 Choices fixed here: one NUMA node means no binding and no message; cards on different nodes, or a
 node that sysfs does not report, mean no binding and a warning that names --numa; a missing numactl
 is a warning in the automatic mode and a usage error (exit 2) when a node was asked for.
+The absence of numactl is staged with RR_NUMACTL, which names a program that does not exist:
+the stubs come before the caller's PATH and cannot hide a numactl that is installed.
 """
 
-import shutil
 import unittest
 
 from _support import ReleaseTest, msys, parse_printed_command
@@ -21,7 +22,7 @@ NUMACTL_STUB = r'''
 while [ $# -gt 0 ]; do case $1 in --*) shift ;; *) break ;; esac; done
 exec "$@"
 '''
-HOST_HAS_NUMACTL = shutil.which("numactl") is not None
+NO_NUMACTL = {"RR_NUMACTL": "numactl-is-not-installed"}
 
 
 class ServeNumaTest(ReleaseTest):
@@ -36,8 +37,8 @@ class ServeNumaTest(ReleaseTest):
         if self.pid_file.exists():
             self.sb.bash("stop.sh", ["--timeout", "5"], timeout=60)
 
-    def printed(self, extra=()):
-        result = self.sb.bash("serve.sh", [PRESET, "--print-command"] + list(extra), timeout=60)
+    def printed(self, extra=(), env=None):
+        result = self.sb.bash("serve.sh", [PRESET, "--print-command"] + list(extra), timeout=60, env=env)
         self.assertEqual(result.rc, 0, result.describe())
         return result, parse_printed_command(result.out)[1]
 
@@ -98,10 +99,9 @@ class ServeNumaTest(ReleaseTest):
         self.assert_not_bound(argv)
         self.assertIn("--numa", result.err)
 
-    @unittest.skipIf(HOST_HAS_NUMACTL, "numactl is installed on this host; its absence cannot be staged")
     def test_missing_numactl_is_a_warning_in_automatic_mode(self):
         self.sb.numa(2, [0, 0])
-        result, argv = self.printed()
+        result, argv = self.printed(env=NO_NUMACTL)
         self.assert_not_bound(argv)
         self.assertIn("numactl", result.err)
         self.assertIn("KI-40", result.err)
@@ -144,10 +144,10 @@ class ServeNumaTest(ReleaseTest):
         result = self.sb.bash("serve.sh", [PRESET, "--numa"], timeout=60)
         self.assertEqual(result.rc, 2, result.describe())
 
-    @unittest.skipIf(HOST_HAS_NUMACTL, "numactl is installed on this host; its absence cannot be staged")
     def test_numa_node_without_numactl_is_exit_2(self):
         self.sb.numa(2, [0, 0])
-        result = self.sb.bash("serve.sh", [PRESET, "--print-command", "--numa", "0"], timeout=60)
+        result = self.sb.bash("serve.sh", [PRESET, "--print-command", "--numa", "0"], timeout=60,
+                              env=NO_NUMACTL)
         self.assertEqual(result.rc, 2, result.describe())
         self.assertIn("numactl", result.err)
 

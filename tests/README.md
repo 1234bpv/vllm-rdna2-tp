@@ -55,11 +55,10 @@ an installation was running on it, and twice on GitHub Actions (`ubuntu-latest`,
     Ran 380 tests in 353.248s
     OK (skipped=10)
 
-With the 19 tests of `test_serve_numa.py`, added the same day, on the reference machine (which has
-`numactl`, so two of them are skipped there):
+With the 19 tests of `test_serve_numa.py`, added the same day, on the reference machine on 2026-12-05:
 
-    Ran 399 tests in 369.344s
-    OK (skipped=12)
+    Ran 399 tests in 367.062s
+    OK (skipped=10)
 
 Two tests in `test_serve_launch.py` can be flaky on Linux. The cause is not established, and neither failed
 in the four runs of 2026-12-02:
@@ -137,7 +136,6 @@ outside `tests/`. The shell scans and the unit-file scan skip `src/`; the Python
 | Test | Reason |
 |---|---|
 | `test_serve_launch.py::test_unowned_shm_regions_are_removed_and_held_ones_kept` | `clean_shm` works on the real `/dev/shm`. On Windows (Git Bash) that directory is shared with the host, so the test is skipped there. It runs on Linux. |
-| `test_serve_numa.py`: `test_missing_numactl_is_a_warning_in_automatic_mode`, `test_numa_node_without_numactl_is_exit_2` | Need a host without `numactl`: the stubs are placed before the caller's PATH and cannot hide a program that is installed. They run on GitHub Actions. |
 | `test_stop.py::test_group_member_named_vllm_makes_the_group_a_vllm_process` | Needs `pgrep` and process groups: procps on Linux; Git Bash has neither. It runs on Linux when `pgrep` is installed. |
 | `test_stop.py::test_group_without_its_leader_or_members_is_code1_and_keeps_the_pid_file` | A group whose leader has exited needs POSIX process groups; Git Bash does not reproduce that state. It runs on Linux. |
 | `test_stop.py::test_vllm_process_of_another_user_is_code1_and_keeps_the_pid_file` | Needs root on POSIX: root starts a vLLM-named process and an unprivileged account runs `stop.sh`, because `kill -0` of that process fails for that account. Skipped in every other case. |
@@ -158,6 +156,8 @@ its test when the behaviour is changed on purpose.
   one node. It does not map `--gpus` indices to PCI devices: a card that is not used by the server still counts.
   A missing `numactl` is a warning in `auto` and exit 2 for `--numa N`. The layout is read from `RR_SYSFS`
   (default `/sys`), which the harness points at an empty directory, so no other test depends on the host.
+  The program is `RR_NUMACTL` (default `numactl`); the tests stage a missing `numactl` with a name that
+  does not exist.
 - `--kv int4` and `--kv int8` are passed to vLLM as `int4_per_token_head` and `int8_per_token_head`;
   `--kv auto` is passed through unchanged.
 - The offload option is checked through `--offload-gb` only. The name of the byte-size key in the

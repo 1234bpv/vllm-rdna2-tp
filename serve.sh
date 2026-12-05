@@ -340,10 +340,11 @@ fi
 # moves the pages of the worker processes between the nodes; a rank then spends its time
 # in svm_range_restore_work and the start hangs (KI-40). The server is therefore started
 # under numactl on the node of the cards. NUMA_WRAP is empty when nothing is bound.
+# RR_NUMACTL names the program (default numactl); the tests use it to stage its absence.
 NUMA_WRAP=()
 NUMA_NOTE=
 numa_setup() {
-    local sysfs=${RR_SYSFS:-/sys} node="" f value nodes=0 unknown=0
+    local sysfs=${RR_SYSFS:-/sys} numactl=${RR_NUMACTL:-numactl} node="" f value nodes=0 unknown=0
     for f in "$sysfs"/devices/system/node/node[0-9]*; do
         [ -e "$f" ] && nodes=$((nodes + 1))
     done
@@ -373,7 +374,7 @@ numa_setup() {
                 NUMA_NOTE="not bound (no common node of the cards)"
                 return 0
             fi
-            if ! command -v numactl >/dev/null 2>&1; then
+            if ! command -v "$numactl" >/dev/null 2>&1; then
                 rr_warn "this host has $nodes NUMA nodes and numactl is not installed, so the server is not bound to node $node; a start can hang (KI-40). Install numactl, or pass --numa off to silence this"
                 NUMA_NOTE="not bound (numactl not found)"
                 return 0
@@ -385,13 +386,13 @@ numa_setup() {
                 rr_error "--numa $node: this host has no NUMA node $node (see --help)"
                 exit 2
             fi
-            if ! command -v numactl >/dev/null 2>&1; then
+            if ! command -v "$numactl" >/dev/null 2>&1; then
                 rr_error "--numa $node needs numactl, which is not installed"
                 exit 2
             fi
             ;;
     esac
-    NUMA_WRAP=(numactl "--cpunodebind=$node" "--preferred=$node")
+    NUMA_WRAP=("$numactl" "--cpunodebind=$node" "--preferred=$node")
     NUMA_NOTE="node $node (numactl)"
 }
 numa_setup
