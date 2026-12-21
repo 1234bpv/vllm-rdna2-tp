@@ -32,8 +32,8 @@ effect of each kernel and of scaling compare runs of one earlier day, and their 
 
 1. **The gain of MTP falls with the number of streams.** On Qwen3.8-27B at 32k it is 1.8× with one stream, 1.6× with two and 1.1× with four.
    On a real workload (agent task set, 18 tasks, 4 clients, Qwen3.6-35B-A3B) MTP reduced the wall time by 5.6 %, from 189.8
-   to 179.1 s, with 73–77 % of the drafts accepted (`docs/notes/measurements/2026-10-07-qwen36-config-results.md`).
-   On the random prompts of these tables 0.90–0.97 of the drafts are accepted at 300 tokens on Qwen3.5-9B. One stream on a real
+   to 179.1 s, with 73-77 % of the drafts accepted (`docs/notes/measurements/2026-10-07-qwen36-config-results.md`).
+   On the random prompts of these tables 0.90-0.97 of the drafts are accepted at 300 tokens on Qwen3.5-9B. One stream on a real
    workload was not measured.
 2. **Measurement error.** See [Repeats](#repeats). Without MTP, decode repeats within 3.8 %, and PP on long prompts within 5.1 %, so
    differences below about 5 % are noise. With MTP, two starts of the release tree differ in TG by up to 24.7 % at one point.
@@ -51,8 +51,8 @@ effect of each kernel and of scaling compare runs of one earlier day, and their 
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | Qwen3.8-27B | W4A16 AWQ g128 | 262,144 | 580,663 | 630 | 555 | 283 | 441 | 38.0 | 36.7 | 34.6 | 116.7 | 57.2 |
 | Qwen3.8-27B + MTP | W4A16 AWQ g128 | 262,144 | 378,352 | 610 | 533 | 271 | 461 | 73.0 | 66.0 | 63.5 | 103.6 | 81.8 |
-| Qwen3.5-9B | W4A16 AWQ g128 | 262,144 | 2,464,936 | 1676 | 2525 (8k) | — | — | 80.4 | 79.9 (8k) | — | 257.5 | — |
-| Qwen3.5-9B + MTP | W4A16 AWQ g128 | 262,144 | 1,904,288 | 1500 | 2267 (8k) | — | — | 127.6 | 118.4 (8k) | — | 254.2 | — |
+| Qwen3.5-9B | W4A16 AWQ g128 | 262,144 | 2,464,936 | 1676 | 2525 (8k) | - | - | 80.4 | 79.9 (8k) | - | 257.5 | - |
+| Qwen3.5-9B + MTP | W4A16 AWQ g128 | 262,144 | 1,904,288 | 1500 | 2267 (8k) | - | - | 127.6 | 118.4 (8k) | - | 254.2 | - |
 | Qwen3.5-35B-A3B | MoE W4A16 AWQ | 131,072 | 584,782 | 1181 | 2176 | 1361 | 92 | 52.8 | 52.1 | 50.0 | 175.2 | 80.8 |
 | Qwen3.5-35B-A3B + MTP | MoE W4A16 AWQ | 131,072 | 268,101 | 1163 | 2036 | 1232 | 101 | 105.0 | 104.4 | 97.9 | 178.0 | 133.6 |
 | Qwen3.6-35B-A3B | MoE CT-INT4 + W8A16 | 131,072 | 860,370 | 1154 | 2094 | 1289 | 97 | 66.1 | 64.2 | 58.8 | 206.3 | 99.8 |
@@ -61,13 +61,13 @@ effect of each kernel and of scaling compare runs of one earlier day, and their 
 | Gemma 4 26B-A4B | MoE AWQ INT4 g32 | 262,144 | 933,930 | 211 | 1733 | 1084 | 115 | 60.6 | 56.6 | 49.7 | 187.1 | 86.3 |
 <!-- /table:summary -->
 
-`(8k)` marks a prompt of 8,192 tokens where the 32k point does not exist for that run. `—` means not measured.
+`(8k)` marks a prompt of 8,192 tokens where the 32k point does not exist for that run. `-` means not measured.
 
 ## All-reduce
 
 Exchange time on the tested pair, measured in a loop (a microbenchmark) on the release tree on 5 Nov 2026: `bench/hostar_test.py` for this fork and `bench/arlat.py`
-for RCCL, medians of 6 runs without pinning. At 5,120 elements the range is 16.1–18.6 µs against 127–177 µs. Five more runs pinned to one socket gave
-15.9–21.3 µs and 125–185 µs.
+for RCCL, medians of 6 runs without pinning. At 5,120 elements the range is 16.1-18.6 µs against 127-177 µs. Five more runs pinned to one socket gave
+15.9-21.3 µs and 125-185 µs.
 
 <!-- table:all-reduce -->
 | fp16 elements | Size | This fork, µs | RCCL, µs | RCCL / fork |
@@ -91,7 +91,7 @@ output but shows the time:
 |---|---:|---:|
 | With all exchanges | 18.56 | 54.0 |
 | No exchange at all (wrong output, timing only) | 20.16 | 49.7 |
-| Cost of all exchanges | — | 4.3 (8 %) |
+| Cost of all exchanges | - | 4.3 (8 %) |
 <!-- /table:all-reduce-cost -->
 
 The PyTorch profiler had attributed 49.4 % of GPU time to `ncclDevKernel`, 130 calls per token at 414 µs each. Removing the exchange,
@@ -103,7 +103,7 @@ numbers were about four times too large: a 199 ms step against 54 ms in reality.
 <!-- table:decode-chain -->
 | Change, applied in this order | TG, tokens/s | Step gain |
 |---|---:|---:|
-| Start of the day: `--enforce-eager` | 5.06 | — |
+| Start of the day: `--enforce-eager` | 5.06 | - |
 | Captured CUDA graphs instead of eager mode | 13.70 | ×2.71 |
 | All-reduce through host memory | 14.85 | ×1.08 |
 | Own matrix-vector kernel for `lm_head` | 18.56 | ×1.25 |
@@ -116,19 +116,19 @@ the runs. Qwen3.8-27B has three starts of each, the others one.
 <!-- table:all-reduce-ab -->
 | Model | Prompt × streams | TG, RCCL | TG, this fork | TG gain | PP, RCCL | PP, this fork | Runs |
 |---|---|---:|---:|---:|---:|---:|---:|
-| Qwen3.8-27B | 300 × 1 | 35.3 | 37.7 | +6.9 % | — | — | 3 / 3 |
+| Qwen3.8-27B | 300 × 1 | 35.3 | 37.7 | +6.9 % | - | - | 3 / 3 |
 | Qwen3.8-27B | 32k × 1 | 34.1 | 36.8 | +7.9 % | 555 | 556 | 3 / 3 |
-| Qwen3.5-9B | 300 × 1 | 74.9 | 79.9 | +6.6 % | — | — | 1 / 1 |
-| Qwen3.5-9B | 300 × 4 | 258.5 | 254.5 | -1.6 % | — | — | 1 / 1 |
+| Qwen3.5-9B | 300 × 1 | 74.9 | 79.9 | +6.6 % | - | - | 1 / 1 |
+| Qwen3.5-9B | 300 × 4 | 258.5 | 254.5 | -1.6 % | - | - | 1 / 1 |
 | Qwen3.5-9B | 8k × 1 | 74.1 | 79.1 | +6.8 % | 2524 | 2537 | 1 / 1 |
 | Qwen3.5-9B | 8k × 4 | 248.3 | 246.6 | -0.7 % | 2534 | 2555 | 1 / 1 |
-| Qwen3.6-35B-A3B | 300 × 1 | 67.4 | 65.4 | -2.9 % | — | — | 1 / 1 |
-| Qwen3.6-35B-A3B | 300 × 4 | 206.4 | 204.6 | -0.9 % | — | — | 1 / 1 |
+| Qwen3.6-35B-A3B | 300 × 1 | 67.4 | 65.4 | -2.9 % | - | - | 1 / 1 |
+| Qwen3.6-35B-A3B | 300 × 4 | 206.4 | 204.6 | -0.9 % | - | - | 1 / 1 |
 | Qwen3.6-35B-A3B | 32k × 1 | 65.1 | 63.7 | -2.1 % | 2083 | 2138 | 1 / 1 |
 | Qwen3.6-35B-A3B | 32k × 2 | 110.6 | 113.7 | +2.7 % | 2135 | 2167 | 1 / 1 |
 <!-- /table:all-reduce-ab -->
 
-With one stream, decode gains 6.6–7.9 % on Qwen3.8-27B and Qwen3.5-9B. With several streams and on Qwen3.6-35B-A3B the differences are between −2.9 % and +2.7 %,
+With one stream, decode gains 6.6-7.9 % on Qwen3.8-27B and Qwen3.5-9B. With several streams and on Qwen3.6-35B-A3B the differences are between −2.9 % and +2.7 %,
 which is within the spread of repeats, so no gain is shown there. Why the gain disappears has not been investigated. PP differs by at most 2.6 %. The three starts
 of each mode on Qwen3.8-27B repeat within 1.1 %. The ladder above shows ×1.08 for the day when the kernel was introduced.
 
@@ -142,8 +142,8 @@ Each cell is **PP / TG** in tokens/s.
 | Prompt × streams | No MTP, PP / TG | MTP 2, PP / TG |
 |---|---:|---:|
 | 300 × 1 | 630 / 38.0 | 610 / 73.0 |
-| 300 × 2 | — / 69.9 * | — / 103.0 * |
-| 300 × 4 | — / 116.7 | — / 103.6 |
+| 300 × 2 | - / 69.9 * | - / 103.0 * |
+| 300 × 4 | - / 116.7 | - / 103.6 |
 | 32k × 1 | 555 / 36.7 | 533 / 66.0 |
 | 32k × 2 | 572 / 65.0 * | 551 / 101.9 * |
 | 32k × 4 | 577 / 105.5 * | 551 / 111.7 * |
@@ -157,8 +157,8 @@ Each cell is **PP / TG** in tokens/s.
 | Prompt × streams | No MTP, PP / TG | MTP 2, PP / TG |
 |---|---:|---:|
 | 300 × 1 | 1676 / 80.4 | 1500 / 127.6 |
-| 300 × 2 | — / 150.6 | — / 194.6 |
-| 300 × 4 | — / 257.5 | — / 254.2 |
+| 300 × 2 | - / 150.6 | - / 194.6 |
+| 300 × 4 | - / 257.5 | - / 254.2 |
 | 8k × 1 | 2525 / 79.9 | 2267 / 118.4 |
 | 8k × 4 | 2555 / 246.6 | 2063 / 244.3 |
 <!-- /table:matrix-q9 -->
@@ -168,15 +168,15 @@ Each cell is **PP / TG** in tokens/s.
 <!-- table:matrix-q35 -->
 | Prompt × streams | No MTP, PP / TG | No MTP, KV offload 32 GiB, 1 Oct, PP / TG | MTP 2, PP / TG |
 |---|---:|---:|---:|
-| 300 × 1 | 1181 / 52.8 | — | 1163 / 105.0 |
-| 300 × 2 | — / 97.0 | — | — / 151.4 |
-| 300 × 4 | — / 175.2 | — | — / 178.0 |
-| 32k × 1 | 2176 / 52.1 | — | 2036 / 104.4 |
-| 32k × 2 | 2192 / 92.3 | — | 2102 / 157.0 |
-| 32k × 4 | 2129 / 164.0 | — | 1646 / 190.4 * |
+| 300 × 1 | 1181 / 52.8 | - | 1163 / 105.0 |
+| 300 × 2 | - / 97.0 | - | - / 151.4 |
+| 300 × 4 | - / 175.2 | - | - / 178.0 |
+| 32k × 1 | 2176 / 52.1 | - | 2036 / 104.4 |
+| 32k × 2 | 2192 / 92.3 | - | 2102 / 157.0 |
+| 32k × 4 | 2129 / 164.0 | - | 1646 / 190.4 * |
 | 125k × 1 | 1361 / 50.0 | 778 / 51.2 | 1232 / 97.9 |
-| 125k × 2 | 1319 / 80.8 | — | 1266 / 133.6 |
-| 125k × 4 | — | 840 / 144.8 | — |
+| 125k × 2 | 1319 / 80.8 | - | 1266 / 133.6 |
+| 125k × 4 | - | 840 / 144.8 | - |
 <!-- /table:matrix-q35 -->
 
 The point 32k × 4 with MTP did not fit in the start of 5 Nov 2026: that start had a KV cache of 205,544 tokens, and the streams were preempted 8 times, so the record does not
@@ -189,7 +189,7 @@ and the four long prompts did not fit together (`docs/notes/measurements/2026-09
 | Prompt × streams | No MTP, 131k, PP / TG | MTP 2, 131k, 7 Oct, PP / TG | MTP 2, 262k, PP / TG | MTP 2, 262k, int8 KV, 7 Oct, PP / TG |
 |---|---:|---:|---:|---:|
 | 300 × 1 | 1154 / 66.1 | 993 / 96.2 | 668 / 104.1 | 1087 / 105.4 |
-| 300 × 4 | — / 206.3 | — / 236.1 | — / 166.1 | — / 200.0 |
+| 300 × 4 | - / 206.3 | - / 236.1 | - / 166.1 | - / 200.0 |
 | 32k × 1 | 2094 / 64.2 | 1919 / 124.6 | 1933 / 123.7 | 1401 / 105.8 |
 | 32k × 2 | 2167 / 113.7 | 2024 / 167.8 | 2066 / 167.2 | 1478 / 123.6 |
 | 125k × 1 | 1289 / 58.8 | 1212 / 115.9 | 1158 / 102.3 | 547 / 52.2 |
@@ -201,13 +201,13 @@ and the four long prompts did not fit together (`docs/notes/measurements/2026-09
 <!-- table:matrix-gemma -->
 | Prompt × streams | HIP prefill kernel, PP / TG | Before the HIP prefill kernel, PP / TG |
 |---|---:|---:|
-| 300 × 1 | 211 / 60.6 | — |
-| 300 × 4 | — / 187.1 | — |
-| 32k × 1 | 1733 / 56.6 | — |
-| 64k × 8 | — | 858 / 198.7 |
-| 125k × 1 | 1084 / 49.7 | — |
-| 125k × 2 | 1123 / 86.3 | — |
-| 125k × 4 | — | 555 / 135.5 |
+| 300 × 1 | 211 / 60.6 | - |
+| 300 × 4 | - / 187.1 | - |
+| 32k × 1 | 1733 / 56.6 | - |
+| 64k × 8 | - | 858 / 198.7 |
+| 125k × 1 | 1084 / 49.7 | - |
+| 125k × 2 | 1123 / 86.3 | - |
+| 125k × 4 | - | 555 / 135.5 |
 | 250k × 1 | 692 / 42.8 * | 306 / 41.7 |
 <!-- /table:matrix-gemma -->
 
@@ -224,8 +224,8 @@ The quality of this Q4_K_M was not measured.
 <!-- table:vs-llamacpp-q4 -->
 | Prompt × streams | Fork PP | Fork TG | Fork TTFT, s | llama.cpp PP | llama.cpp TG | llama.cpp TTFT, s | PP ratio | TG ratio |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 300 × 1 | — | 66.1 | 0.3 | — | 59.5 | 1.0 | — | ×1.11 |
-| 300 × 4 | — | 206.3 | 0.8 | — | 144.7 | 1.2 | — | ×1.43 |
+| 300 × 1 | - | 66.1 | 0.3 | - | 59.5 | 1.0 | - | ×1.11 |
+| 300 × 4 | - | 206.3 | 0.8 | - | 144.7 | 1.2 | - | ×1.43 |
 | 32k × 1 | 2094 | 64.2 | 16 | 1341 | 38.2 | 24 | ×1.56 | ×1.68 |
 | 32k × 2 | 2167 | 113.7 | 30 | 987 | 60.8 | 66 | ×2.20 | ×1.87 |
 | 125k × 1 | 1289 | 58.8 | 97 | 839 | 20.4 | 149 | ×1.54 | ×2.88 |
@@ -239,8 +239,8 @@ The same flags with Q5_K_M: within 5 % of Q4_K_M in PP and within 10 % in TG.
 <!-- table:vs-llamacpp -->
 | Prompt × streams | Fork PP | Fork TG | Fork TTFT, s | llama.cpp PP | llama.cpp TG | llama.cpp TTFT, s | PP ratio | TG ratio |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 300 × 1 | — | 66.1 | 0.3 | — | 58.9 | 0.6 | — | ×1.12 |
-| 300 × 4 | — | 206.3 | 0.8 | — | 132.2 | 1.3 | — | ×1.56 |
+| 300 × 1 | - | 66.1 | 0.3 | - | 58.9 | 0.6 | - | ×1.12 |
+| 300 × 4 | - | 206.3 | 0.8 | - | 132.2 | 1.3 | - | ×1.56 |
 | 32k × 1 | 2094 | 64.2 | 16 | 1317 | 36.3 | 25 | ×1.59 | ×1.77 |
 | 32k × 2 | 2167 | 113.7 | 30 | 946 | 60.5 | 69 | ×2.29 | ×1.88 |
 | 125k × 1 | 1289 | 58.8 | 97 | 804 | 19.9 | 156 | ×1.60 | ×2.95 |
@@ -265,7 +265,7 @@ Same probe, 5 Nov 2026. llama.cpp has the higher PP at 125,000 tokens; the fork 
 <!-- table:vs-llamacpp-q27-2cards -->
 | Prompt × streams | Fork PP | Fork TG | Fork TTFT, s | llama.cpp PP | llama.cpp TG | llama.cpp TTFT, s | PP ratio | TG ratio |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 300 × 1 | — | 38.0 | 0.5 | — | 22.4 | 1.6 | — | ×1.70 |
+| 300 × 1 | - | 38.0 | 0.5 | - | 22.4 | 1.6 | - | ×1.70 |
 | 32k × 1 | 555 | 36.7 | 59 | 484 | 14.5 | 68 | ×1.15 | ×2.53 |
 | 32k × 2 | 572 * | 65.0 * | 115 * | 446 | 19.9 | 147 | ×1.28 | ×3.26 |
 | 125k × 1 | 283 | 34.6 | 441 | 317 | 7.1 | 394 | ×0.89 | ×4.88 |
@@ -279,7 +279,7 @@ cache. No MTP on either side. Same probe, same day, 5 Nov 2026.
 <!-- table:vs-llamacpp-q27 -->
 | Prompt × streams | Fork PP | Fork TG | Fork TTFT, s | llama.cpp PP | llama.cpp TG | llama.cpp TTFT, s | PP ratio | TG ratio |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 300 × 1 | — | 38.0 | 0.5 | — | 20.4 | 2.0 | — | ×1.86 |
+| 300 × 1 | - | 38.0 | 0.5 | - | 20.4 | 2.0 | - | ×1.86 |
 | 32k × 1 | 555 | 36.7 | 59 | 369 | 13.5 | 89 | ×1.50 | ×2.71 |
 | 125k × 1 | 283 | 34.6 | 441 | 231 | 6.5 | 540 | ×1.22 | ×5.31 |
 | 125k × 2 | 281 | 57.2 | 891 | 219 | 7.6 | 1142 | ×1.28 | ×7.53 |
@@ -309,23 +309,23 @@ The same fork on three cards, the third on a chipset PCIe 2.0 x1 slot. Pipeline 
 | Qwen3.8-27B | 32k × 1 | 555 | 36.7 | 685 | 19.2 | ×0.81 | ×1.91 |
 | Qwen3.8-27B | 125k × 1 | 283 | 34.6 | 355 | 15.2 | ×0.80 | ×2.28 |
 | Qwen3.8-27B | 125k × 2 | 281 | 57.2 | 413 * | 21.1 * | ×0.68 | ×2.71 |
-| Gemma 4 26B-A4B, 3–4 Oct | 250k × 1 | 692 | 42.8 | 338 | 9.5 | ×2.04 | ×4.48 |
-| Gemma 4 26B-A4B, 3–4 Oct | 125k × 4 | 555 | 135.5 | 1433 | 49.7 | ×0.39 | ×2.73 |
-| Gemma 4 26B-A4B, 3–4 Oct | 64k × 8 | 858 | 198.7 | 2150 | 82.5 | ×0.40 | ×2.41 |
+| Gemma 4 26B-A4B, 3-4 Oct | 250k × 1 | 692 | 42.8 | 338 | 9.5 | ×2.04 | ×4.48 |
+| Gemma 4 26B-A4B, 3-4 Oct | 125k × 4 | 555 | 135.5 | 1433 | 49.7 | ×0.39 | ×2.73 |
+| Gemma 4 26B-A4B, 3-4 Oct | 64k × 8 | 858 | 198.7 | 2150 | 82.5 | ×0.40 | ×2.41 |
 <!-- /table:vs-pp3 -->
 
-- TP=2 decodes ×1.8–4.5 faster with one stream, and ×2.4–2.7 faster with several streams.
-- Pipeline parallelism has the higher PP on long prompts of Qwen3.8-27B (ratios of ×0.68–0.81) and with many streams on Gemma 4 (×0.39
+- TP=2 decodes ×1.8-4.5 faster with one stream, and ×2.4-2.7 faster with several streams.
+- Pipeline parallelism has the higher PP on long prompts of Qwen3.8-27B (ratios of ×0.68-0.81) and with many streams on Gemma 4 (×0.39
   and ×0.40). These two Gemma TP rows predate the HIP prefill kernel, while the pipeline rows use a prefill change (`VLLM_ROCM_MOE_CHUNK`)
   from a branch that is not part of this release. With the HIP prefill kernel, TP=2 is ×2 faster on one 250k prompt of Gemma 4.
 - Pipeline parallelism holds more KV cache. Gemma 4: 1,232,968 tokens against 584,044 in the records of those days, and 933,930 in a start on the release tree.
 - MTP cannot run with pipeline parallelism, see [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
-- On Qwen3.8-27B, 32k × 1 and 125k × 1 are from the release tree. Earlier records of the point 125k × 1 gave a TG of 10.3–14.1, so this number moves more than others. The row 125k × 2
+- On Qwen3.8-27B, 32k × 1 and 125k × 1 are from the release tree. Earlier records of the point 125k × 1 gave a TG of 10.3-14.1, so this number moves more than others. The row 125k × 2
   is from 23 Sep 2026. For 300 × 1, the release tree gave a TG of 21.4, but it was the first request after the start (TTFT 7.8 s), so the row keeps the earlier warm record.
 
 ## Scaling from one card to two
 
-Qwen3.5-9B, window 131,072, 19 Sep 2026. Decode grows by ×1.7–1.8, and the KV cache from 326 to 1,240 blocks (×3.8) because each card
+Qwen3.5-9B, window 131,072, 19 Sep 2026. Decode grows by ×1.7-1.8, and the KV cache from 326 to 1,240 blocks (×3.8) because each card
 holds half of the weights.
 
 <!-- table:tp-scaling -->
@@ -448,10 +448,10 @@ that point is not shown in the matrices.
 | `q36-mtp` | Qwen3.6-35B-A3B | cyankiwi/Qwen3.6-35B-A3B-AWQ-4bit, converted by scripts/awq-to-ct.py | MoE CT-INT4 + W8A16, 24 GB | fork | 2 | 131,072 | int4 | 0.97 | 4 | 2439264a0b | 2026-10-06 |
 | `rel-q36-mtp-262k` | Qwen3.6-35B-A3B | cyankiwi/Qwen3.6-35B-A3B-AWQ-4bit, converted by scripts/awq-to-ct.py | MoE CT-INT4 + W8A16, 24 GB | fork | 2 | 262,144 | int4 | 0.97 | 8 | 0.1.0 (vLLM tree ac6a7c2b83) | 2026-11-05 |
 | `rel-gemma` | Gemma 4 26B-A4B | cyankiwi/gemma-4-26B-A4B-it-qat-AWQ-INT4 | MoE AWQ INT4 g32, 17.2 GB | fork | 2 | 262,144 | int4 | 0.97 | 16 | 0.1.0 (vLLM tree ac6a7c2b83) | 2026-11-05 |
-| `q4-llama-q36` | Qwen3.6-35B-A3B | AesSedai Q4_K_M GGUF | GGUF Q4_K_M | llama.cpp | 2 | 262,144 | q8 | — | — | 058df67 | 2026-11-05 |
-| `q4-llama-q27-2cards` | Qwen3.8-27B | unsloth Qwen3.8-27B-Q4_0.gguf | GGUF Q4_0, 14.94 GiB | llama.cpp | 2 | 126,976 | q4_0 | — | — | 058df67 | 2026-11-05 |
-| `rel-llama-q36` | Qwen3.6-35B-A3B | AesSedai Q5_K_M GGUF | GGUF Q5_K_M | llama.cpp | 2 | 262,144 | q8 | — | — | 058df67 | 2026-11-05 |
-| `rel-llama-q27-3cards` | Qwen3.8-27B | unsloth Qwen3.8-27B-Q4_0.gguf | GGUF Q4_0, 14.94 GiB | llama.cpp | 3 | 126,976 | q4_0 | — | — | 058df67 | 2026-11-05 |
+| `q4-llama-q36` | Qwen3.6-35B-A3B | AesSedai Q4_K_M GGUF | GGUF Q4_K_M | llama.cpp | 2 | 262,144 | q8 | - | - | 058df67 | 2026-11-05 |
+| `q4-llama-q27-2cards` | Qwen3.8-27B | unsloth Qwen3.8-27B-Q4_0.gguf | GGUF Q4_0, 14.94 GiB | llama.cpp | 2 | 126,976 | q4_0 | - | - | 058df67 | 2026-11-05 |
+| `rel-llama-q36` | Qwen3.6-35B-A3B | AesSedai Q5_K_M GGUF | GGUF Q5_K_M | llama.cpp | 2 | 262,144 | q8 | - | - | 058df67 | 2026-11-05 |
+| `rel-llama-q27-3cards` | Qwen3.8-27B | unsloth Qwen3.8-27B-Q4_0.gguf | GGUF Q4_0, 14.94 GiB | llama.cpp | 3 | 126,976 | q4_0 | - | - | 058df67 | 2026-11-05 |
 | `rel-pp3-q27` | Qwen3.8-27B | philbert440/Qwen3.8-27B-W4A16-AWQ | W4A16 AWQ g128, 14.5 GiB | fork, pipeline parallel 3 | 3 | 262,144 | int4 | 0.97 | 8 | 0.1.0 (vLLM tree ac6a7c2b83) | 2026-11-05 |
 | `pp3-gemma` | Gemma 4 26B-A4B | cyankiwi/gemma-4-26B-A4B-it-qat-AWQ-INT4 | MoE AWQ INT4 g32, 17.2 GB | fork, pipeline parallel 3 | 3 | 262,144 | int4 | 0.95-0.97 | 16 | a8de020c41, eb6b697fbd | 2026-10-03, 2026-10-04 |
 | `q27` | Qwen3.8-27B | philbert440/Qwen3.8-27B-W4A16-AWQ | W4A16 AWQ g128, 14.5 GiB | fork | 2 | 262,144 | int4 | 0.92 | 8 | 9243d6330b | 2026-10-01 |
@@ -466,8 +466,8 @@ that point is not shown in the matrices.
 | `q36-mtp-262k-kv8` | Qwen3.6-35B-A3B | cyankiwi/Qwen3.6-35B-A3B-AWQ-4bit, converted by scripts/awq-to-ct.py | MoE CT-INT4 + W8A16, 24 GB | fork | 2 | 262,144 | int8 | 0.97 | 4 | 2439264a0b | 2026-10-07 |
 | `gemma` | Gemma 4 26B-A4B | cyankiwi/gemma-4-26B-A4B-it-qat-AWQ-INT4 | MoE AWQ INT4 g32, 17.2 GB | fork | 2 | 262,144 | int4 | 0.97 | 16 | e6393b86f0 | 2026-10-03 |
 | `gemma-streams` | Gemma 4 26B-A4B | cyankiwi/gemma-4-26B-A4B-it-qat-AWQ-INT4 | MoE AWQ INT4 g32, 17.2 GB | fork | 2 | 262,144 | int4 | 0.97 | 16 | a8de020c41 | 2026-10-03 |
-| `llama-q36` | Qwen3.6-35B-A3B | AesSedai Q5_K_M GGUF | GGUF Q5_K_M | llama.cpp | 2 | 262,144 | q8 | — | — | 058df67 | 2026-10-07 |
-| `llama-q27-3cards` | Qwen3.8-27B | unsloth Qwen3.8-27B-Q4_0.gguf | GGUF Q4_0, 14.94 GiB | llama.cpp | 3 | 126,976 | q4_0 | — | — | 058df67 | 2026-09-23 |
+| `llama-q36` | Qwen3.6-35B-A3B | AesSedai Q5_K_M GGUF | GGUF Q5_K_M | llama.cpp | 2 | 262,144 | q8 | - | - | 058df67 | 2026-10-07 |
+| `llama-q27-3cards` | Qwen3.8-27B | unsloth Qwen3.8-27B-Q4_0.gguf | GGUF Q4_0, 14.94 GiB | llama.cpp | 3 | 126,976 | q4_0 | - | - | 058df67 | 2026-09-23 |
 | `pp3-q27` | Qwen3.8-27B | philbert440/Qwen3.8-27B-W4A16-AWQ | W4A16 AWQ g128, 14.5 GiB | fork, pipeline parallel 3 | 3 | 262,144 | int4 | 0.93-0.97 | 8 | 2026-09-23 and 2026-09-29 trees | 2026-09-23, 2026-09-29 |
 <!-- /table:configs -->
 

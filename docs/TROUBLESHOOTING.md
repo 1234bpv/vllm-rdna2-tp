@@ -52,7 +52,7 @@ Server logs are in `~/.local/share/vllm-rdna2/logs/serve-<preset>-<time>.log`.
 
 | Sign | Meaning |
 |---|---|
-| No output, and the log shows growing KV cache use | Normal prefill. A prompt of 125,000 tokens takes 93–441 s, depending on the model |
+| No output, and the log shows growing KV cache use | Normal prefill. A prompt of 125,000 tokens takes 93-441 s, depending on the model |
 | GPUs at 99 %, workers at about 300 % CPU, the counters do not move | MTP hang after a client abort, KI-9 |
 | `TimeoutError: RPC call to sample_tokens timed out` | Reversed GPU order, KI-8 |
 | Kernel log `page fault … address 0x0 … UTCL2 client TCP` | The random fault, KI-1. A rank has died |
@@ -84,7 +84,7 @@ Check first:
 | Fragments in non-English text at temperature 1.0 | Quantization of the weights, KI-21 | Weights with group 32, or keep `min_p` at 0.05 without MTP |
 | Loops inside long reasoning | A temperature ceiling, KI-22 | `VLLM_ROCM_MAX_TEMPERATURE=0` |
 | Reasoning text inside the answer | The client shows the reasoning field, or an argument after `--` replaced the parser | `serve.sh` always passes the reasoning parser of the preset. Compare with `./serve.sh PRESET --print-command` |
-| Stops after 20–100 tokens, or one character per line, with MTP | A build without the MTP fix | Check `git -C ~/.local/share/vllm-rdna2/src/vllm diff --stat`. On 0.1.0 please report it |
+| Stops after 20-100 tokens, or one character per line, with MTP | A build without the MTP fix | Check `git -C ~/.local/share/vllm-rdna2/src/vllm diff --stat`. On 0.1.0 please report it |
 | Different answers at temperature 0 | On the MoE kernel, `VLLM_ROCM_MOE_RDNA2_DETERMINISTIC=0`; otherwise worth reporting | Keep the default of 1 |
 | Random text from the first token | `VLLM_ROCM_COLLECTIVES_VIA_ALLREDUCE=0`, KI-12 | Keep the default of 1 |
 
@@ -119,7 +119,7 @@ timeout 10 rocm-smi --showpids
 df -h /dev/shm; du -sh /dev/shm/vllm_*
 ```
 
-- Lower `--util`, `--ctx` or `--streams`. A display on a compute card holds 0.35–0.69 GiB.
+- Lower `--util`, `--ctx` or `--streams`. A display on a compute card holds 0.35-0.69 GiB.
 - A smaller prefill chunk helps with prompt logprobs, KI-24.
 - Do not use `expandable_segments` (KI-5).
 

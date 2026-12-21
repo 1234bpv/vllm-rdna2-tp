@@ -10,7 +10,7 @@ Reference machine: RX 6800 + RX 6800 XT, 16 GB each, GPU clock limited to 1600 M
 |---|---|
 | Qwen3.8-27B + MTP, window 262,144, prompts of 32,768 and 125,000 random tokens | decode 66.0 and 63.5 tokens/s, prompt processing 533 and 271 tokens/s |
 | One exchange between the cards, decode size, microbenchmark in a loop | 17 µs, against about 164 µs through RCCL |
-| Decode with this all-reduce against RCCL, direct A/B | about +7 % (6.6–7.9 %) with one stream on Qwen3.8-27B and Qwen3.5-9B; no measurable gain with several streams or on Qwen3.6-35B-A3B |
+| Decode with this all-reduce against RCCL, direct A/B | about +7 % (6.6-7.9 %) with one stream on Qwen3.8-27B and Qwen3.5-9B; no measurable gain with several streams or on Qwen3.6-35B-A3B |
 | Qwen3.6-35B-A3B, prompt of 125,000 tokens, TP=2 | prompt processing 1,289 tokens/s, decode 58.8 tokens/s |
 | The same point in llama.cpp on the same cards, Q4_K_M | 839 tokens/s, 20.4 tokens/s |
 | Qwen3.8-27B in llama.cpp on the same two cards, Q4_0, prompt of 125,000 tokens | 317 tokens/s, 7.1 tokens/s |

@@ -18,7 +18,7 @@ hipcc --offload-arch=gfx1030 -O3 -Wno-unused-value KERNEL.hip -o KERNEL && ./KER
 | `int8-prods.hip` | **W4A8 with signed activations**, the variant that went into production | **25.3** |
 | `quant-act.hip` | activation quantizer to 4 bits | 0.18 ms |
 | `quant-act8.hip` | activation quantizer to 8 bits | 0.11 ms |
-| `occ-sweep.hip` | occupancy and LDS layout variant sweep | — |
+| `occ-sweep.hip` | occupancy and LDS layout variant sweep | - |
 
 For comparison, `torch.mm` in fp16 through hipBLASLt on the same shape
 (M=2048, K=5120, N=17408) gives **20.2 TOPS**.

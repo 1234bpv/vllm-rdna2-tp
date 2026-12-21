@@ -130,21 +130,21 @@ def load():
 
 
 def fmt_pp(value):
-    return "—" if value is None else f"{value:.0f}"
+    return "-" if value is None else f"{value:.0f}"
 
 
 def fmt_tg(value):
-    return "—" if value is None else f"{value:.1f}"
+    return "-" if value is None else f"{value:.1f}"
 
 
 def fmt_ttft(value):
     if value is None:
-        return "—"
+        return "-"
     return f"{value:.1f}" if value < 10 else f"{value:.0f}"
 
 
 def fmt_tokens(value):
-    return "—" if value is None else f"{value:,}"
+    return "-" if value is None else f"{value:,}"
 
 
 def fmt_point(length, streams):
@@ -179,7 +179,7 @@ def marked(run, length, streams, attr, fmt):
 
 
 def show(value):
-    return "—" if value is None else str(value)
+    return "-" if value is None else str(value)
 
 
 def cell(run, length, streams, attr, fmt):
@@ -192,7 +192,7 @@ def cell(run, length, streams, attr, fmt):
         value = get(run, alternative, streams, attr)
         if value is not None:
             return f"{fmt(value)} ({alternative // 1024}k){mark(run, alternative, streams)}"
-    return "—"
+    return "-"
 
 
 def short_date(run):
@@ -278,11 +278,11 @@ def matrix(runs, run_ids, labels):
             pp = get(runs[run_id], key[0], key[1], "pp")
             tg = get(runs[run_id], key[0], key[1], "tg")
             if pp is None:
-                row.append("—")
+                row.append("-")
             elif key[0] < 1000 and key[1] > 1:
                 # Total PP of short prompts measures warm-up, not throughput;
                 # repeats of the same point differ by up to 75 %.
-                row.append(f"— / {fmt_tg(tg)}{mark(runs[run_id], key[0], key[1])}")
+                row.append(f"- / {fmt_tg(tg)}{mark(runs[run_id], key[0], key[1])}")
             else:
                 row.append(f"{fmt_pp(pp)} / {fmt_tg(tg)}{mark(runs[run_id], key[0], key[1])}")
         rows.append(row)
@@ -315,7 +315,7 @@ def t_matrix_gemma(runs):
 
 def ratio(a, b):
     if a is None or b in (None, 0):
-        return "—"
+        return "-"
     return f"×{a / b:.2f}"
 
 
@@ -327,13 +327,13 @@ def comparison(runs, fork_id, other_id, points):
         short = length < 1000
         rows.append([
             fmt_point(length, streams),
-            "—" if short else marked(fork, length, streams, "pp", fmt_pp),
+            "-" if short else marked(fork, length, streams, "pp", fmt_pp),
             marked(fork, length, streams, "tg", fmt_tg),
             marked(fork, length, streams, "ttft", fmt_ttft),
-            "—" if short else marked(other, length, streams, "pp", fmt_pp),
+            "-" if short else marked(other, length, streams, "pp", fmt_pp),
             marked(other, length, streams, "tg", fmt_tg),
             marked(other, length, streams, "ttft", fmt_ttft),
-            "—" if short else ratio(get(fork, length, streams, "pp"), get(other, length, streams, "pp")),
+            "-" if short else ratio(get(fork, length, streams, "pp"), get(other, length, streams, "pp")),
             ratio(get(fork, length, streams, "tg"), get(other, length, streams, "tg")),
         ])
     return rows
@@ -373,8 +373,8 @@ def t_vs_pp3(runs):
     rows = []
     for model, fork_id, pp3_id, points in [
         ("Qwen3.8-27B", "rel-q27", "rel-pp3-q27", [(300, 1), (32768, 1), (125000, 1), (125000, 2)]),
-        ("Gemma 4 26B-A4B, 3–4 Oct", "gemma", "pp3-gemma", [(250000, 1)]),
-        ("Gemma 4 26B-A4B, 3–4 Oct", "gemma-streams", "pp3-gemma", [(125000, 4), (64000, 8)]),
+        ("Gemma 4 26B-A4B, 3-4 Oct", "gemma", "pp3-gemma", [(250000, 1)]),
+        ("Gemma 4 26B-A4B, 3-4 Oct", "gemma-streams", "pp3-gemma", [(125000, 4), (64000, 8)]),
     ]:
         for length, streams in points:
             fork, pp3 = runs[fork_id], runs[pp3_id]
@@ -467,7 +467,7 @@ REPEATS = [
 
 def spread(a, b):
     if a is None or b is None:
-        return "—"
+        return "-"
     return f"{abs(a - b) / ((a + b) / 2) * 100:.1f} %"
 
 
@@ -509,7 +509,7 @@ def t_all_reduce_cost(all_reduce):
         ["With all exchanges", f"{cost['with_exchange_tok_s']:.2f}", f"{cost['with_exchange_step_ms']:.1f}"],
         ["No exchange at all (wrong output, timing only)", f"{cost['without_exchange_tok_s']:.2f}",
          f"{cost['without_exchange_step_ms']:.1f}"],
-        ["Cost of all exchanges", "—",
+        ["Cost of all exchanges", "-",
          f"{cost['with_exchange_step_ms'] - cost['without_exchange_step_ms']:.1f} "
          f"({(cost['with_exchange_step_ms'] - cost['without_exchange_step_ms']) / cost['with_exchange_step_ms'] * 100:.0f} %)"],
     ]
@@ -521,7 +521,7 @@ def t_decode_chain(all_reduce):
     previous = None
     for step in all_reduce["decode_chain"]:
         rows.append([step["change"], f"{step['tok_s']:.2f}",
-                     "—" if previous is None else f"×{step['tok_s'] / previous:.2f}"])
+                     "-" if previous is None else f"×{step['tok_s'] / previous:.2f}"])
         previous = step["tok_s"]
     return table(["Change, applied in this order", "TG, tokens/s", "Step gain"], rows)
 

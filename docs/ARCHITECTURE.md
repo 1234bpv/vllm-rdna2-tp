@@ -145,10 +145,10 @@ that beats the roofline is a bug.
 
 ### Unquantized layers and MoE experts
 
-- `VLLM_ROCM_W8A16=1` quantizes unquantized linear layers to int8 with a per-row scale at load time, and decodes through the HIP kernel `w8a16_skinny`: TG ×1.18–1.23 on Qwen3.6-35B-A3B.
+- `VLLM_ROCM_W8A16=1` quantizes unquantized linear layers to int8 with a per-row scale at load time, and decodes through the HIP kernel `w8a16_skinny`: TG ×1.18-1.23 on Qwen3.6-35B-A3B.
 - `VLLM_ROCM_MOE_RDNA2=1` uses a native HIP kernel for compressed-tensors W4A16 MoE experts, ported from the RDNA3 path of upstream. By default it sums partial results in fp32 in a fixed order,
   because atomic fp16 accumulation gave different tokens between runs (KL 0.041, top-1 agreement 93.1 %). The repeat then gives KL 0.
-- `VLLM_ROCM_GEMMA4_FUSE_FFN_AR=1` joins the two reductions of the dense and MoE parts of Gemma 4 into one, 30 fewer all-reduces per step: +0.8–2 %.
+- `VLLM_ROCM_GEMMA4_FUSE_FFN_AR=1` joins the two reductions of the dense and MoE parts of Gemma 4 into one, 30 fewer all-reduces per step: +0.8-2 %.
 
 ## Attention and the 4-bit KV cache
 
@@ -166,8 +166,8 @@ Qwen3.8-27B with UD-Q4_K_XL GGUF weights, W4A8, TP=2, window 163,840, 31 Aug 202
 
 Later HIP kernels:
 
-- **Decode attention** (`int4_decode_attn.hip`): cuts the context-dependent part of a step by ×3.3, from 86.5 to 26.3 µs per 1,000 context tokens (`docs/notes/measurements/2026-09-28-mtp-attention-results.md`). TG ×1.17–1.36 on Qwen3.8-27B.
-- **Prefill attention** (`int4_prefill_attn.hip`): PP ×1.62–2.18 on Gemma 4, ×1.32 on Qwen3.6.
+- **Decode attention** (`int4_decode_attn.hip`): cuts the context-dependent part of a step by ×3.3, from 86.5 to 26.3 µs per 1,000 context tokens (`docs/notes/measurements/2026-09-28-mtp-attention-results.md`). TG ×1.17-1.36 on Qwen3.8-27B.
+- **Prefill attention** (`int4_prefill_attn.hip`): PP ×1.62-2.18 on Gemma 4, ×1.32 on Qwen3.6.
 
 Prefill still slows down with the prompt length, because the cost of attention grows quadratically with the context. This is the main open item for long prompts.
 
