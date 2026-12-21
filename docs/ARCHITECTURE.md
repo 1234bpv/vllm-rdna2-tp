@@ -96,7 +96,7 @@ in a test, against 0 with it.
 
 ### Tile sizes
 
-Every linear layer goes through the Triton W4A16 GEMM. Measured on one RX 6800, *K* = 5120, group size 128, *M* = 2048:
+At first every linear layer went through the Triton W4A16 GEMM. Measured on one RX 6800 in August 2026 (the clock was not recorded), *K* = 5120, group size 128, *M* = 2048:
 
 | Tile M × N × K | N = 5120 | N = 17408 |
 |---|---:|---:|
@@ -123,7 +123,7 @@ Unrolling the inner loop, `ds_read_b128` and an 8 × 8 micro-tile were rejected 
 
 | Format | Kernel | TOPS | Status |
 |---|---|---:|---|
-| W4A16 | Triton, tile 32 × 128 × 32 | 9.5 | Default for decode |
+| W4A16 | Triton, tile 32 × 128 × 32 | 9.5 | M from 65 to 255. Decode (M up to 64) uses the HIP kernel `skinny_int4_ext`, 8 rows per launch |
 | W4A8 | HIP, signed int8 activations, `v_dot4` | 25.3 | Used in prefill by the 27B and 9B presets (`VLLM_ROCM_W4A8=256`) |
 | W4A4 | HIP, int4 activations, `v_dot8`, scale per group | 49.3 | Off: on 9B, perplexity rose by 19.9 %, the cheapest variant still 6.2 % |
 | fp16 | hipBLASLt, unquantized, for reference | 20.2 | |
@@ -177,7 +177,7 @@ Qwen3.8-27B has an MTP head that drafts 2 tokens, and the full model verifies th
 16 of 16 without it.
 
 A draft token is accepted at random. Each TP rank samples on its own and relies on the same seed, but the PyTorch generator kernels on HIP split the sequence by the number of compute units, and the two cards differ (60 and 72): the same seed gave different values for 75.3 % of a tensor. So the ranks accepted different numbers of tokens on 23.0 % of steps. A pair of identical cards may not show the defect; this was not tested. The 48 linear-attention layers advanced their
-recurrent state by that number before the ranks exchanged the chosen tokens. A KV cache survives such a mismatch, because rejected positions are overwritten. A recurrent state does not, because
+recurrent state by that number before the ranks agreed on the chosen tokens. Upstream vLLM has no such exchange under TP; the first fix of this project broadcast the tokens at the end of the step, too late for the recurrent state. A KV cache survives such a mismatch, because rejected positions are overwritten. A recurrent state does not, because
 it accumulates. The fix sends the chosen tokens between the ranks before the state is advanced: 16 of 16 good runs. Greedy decoding hid the bug, because it does not use the random generator.
 
 Other MTP details:
