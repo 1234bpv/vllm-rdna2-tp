@@ -1,120 +1,120 @@
-# Масштабування декоду: підсумок плану 25.09, перевірено 27.09.2026
+# Decode scaling: summary of the 25.09 plan, checked 27.09.2026
 
-Досліди Е1–Е6 завершено; цей звіт — Е7. Завершення дослідження не
-означає досягнення всіх порогів. **Ц1, Ц4, Ц7, Ц10 не досягнуті**;
-Ц2 має історичну перевірку з обмеженням порівнянності. Типова увага
-лишається Triton, HIP доступний лише за явним вмикачем. Нових змін
-skinny та фузій немає. Бойова служба не вмикалася.
+Experiments E1–E6 are completed; this report is E7. Completion of the study does not
+mean that all thresholds are reached. **Ts1, Ts4, Ts7, Ts10 are not reached**;
+Ts2 has a historical check with a limitation of comparability. The default attention
+remains Triton, HIP is available only with an explicit switch. There are no new
+skinny changes or fusions. The production service was not enabled.
 
-## Кожна ціль: було, стало, рішення
+## Each goal: before, after, decision
 
-| Ціль | Було / поріг плану | Перевірений результат | Рішення |
+| Goal | Before / plan threshold | Verified result | Decision |
 |---|---|---|---|
-| Ц1: PP=3, 3/4 потоки | 4 потоки22,8; потрібно ≥27/30 | 125k: 25,273/26,383, token_ids_v2; кап 2+1+1 реалізовано | **Не досягнуто**; кап сам не прибрав стелю |
-| Ц2: PP=3, 1/2 без регресії | 10,47/21,1, допуск −3% | Е5.1 10,31/20,80, історично в допуску; Е5.4 11,961/24,309 уже зі зміненими увагою й поділом | Історично пройдено; Е5.4 не є чистою парою внеску капу |
-| Ц3: увага+reduce125k | ≤1,0 мс PP, ≤0,6 TP | HIP 0,530911/0,319325 мс; у тій самій парі Triton 1,368466/0,750552 | Пройдено, ×2,578/×2,350; 66/66 числових звірок |
-| Ц4: TP=2, 1/4 довгі | ≥+25/+50% до основи цього дня | 25,101→30,506 (+21,533%); 48,809→74,216 (+52,054%) | **Не досягнуто на одному**; не вмикати HIP типово |
-| Ц5: якість | PPL≤0,2%, зв'язність | середній PPL +0,062%, довгий2,8293→2,8283; 12 текстів зв'язні, повтори кожного ядра точні | Ці критерії пройдено на зразках; PPL вимірює префіл, завершені відповіді/широка якість декоду не доведені |
-| Ц6: короткий TP=2 | ≥−2% на 1/4 | +0,816/+1,066% на 300 токенах | Пройдено |
-| Ц7: PP N=2≈30 мс | розклад + модель≤5% | GPU-граф29,985/27,694/32,047 мс розкладено; відкладена частина: GPU ≤0,91%, CPU до 5,94% | **Повністю не досягнуто**; CPU-модель виходить за5% |
-| Ц8: місткість24/24/16 | ≥350 блоків, без padding | перший старт316, повтор374 приUTIL=0,93, без padding | Пройдено на повторі; різний non-KV пік задокументовано |
-| Ц9: короткий PP=3 | 300/32768 ×1/2/3/4 | усі точки; додатково 6 потоків | Пройдено |
-| Ц10: skinny N=4 | ≥15% qkv/gate_up, N1без втрат, N1…5побітово | 120/120 ізольованих звірок; чинний4/1 найкращий серед перевірених для фактичних7168/17408 | **Не досягнуто**; закрито без правки за правилом виграшу<5% |
-| Ц11: накладні шару | операції й кандидати з часом | PP/TP за HIP correlation, таблиці на тип шару; кандидати≈1,8 мс/граф | Дослідження виконано; ≥10% для нового плану фузій не обґрунтовано |
-| Ц12: PP=3,6 потоків | 125k≥28;32768×1/3/6 | 33,042; короткі16,631/31,407/50,060 | Пройдено |
+| Ts1: PP=3, 3/4 streams | 4 streams 22.8; need ≥27/30 | 125k: 25.273/26.383, token_ids_v2; the 2+1+1 cap is implemented | **Not reached**; the cap alone did not remove the ceiling |
+| Ts2: PP=3, 1/2 without regression | 10.47/21.1, tolerance −3% | E5.1 10.31/20.80, historically within tolerance; E5.4 11.961/24.309 already with changed attention and split | Historically passed; E5.4 is not a clean pair for the cap's contribution |
+| Ts3: attention+reduce 125k | ≤1.0 ms PP, ≤0.6 TP | HIP 0.530911/0.319325 ms; in the same pair Triton 1.368466/0.750552 | Passed, ×2.578/×2.350; 66/66 numerical checks |
+| Ts4: TP=2, 1/4 long | ≥+25/+50% over this day's base | 25.101→30.506 (+21.533%); 48.809→74.216 (+52.054%) | **Not reached on one**; do not enable HIP by default |
+| Ts5: quality | PPL≤0.2%, coherence | mean PPL +0.062%, long 2.8293→2.8283; 12 texts coherent, repeats of each kernel exact | These criteria are passed on the samples; PPL measures prefill, completed answers/broad decode quality are not proven |
+| Ts6: short TP=2 | ≥−2% at 1/4 | +0.816/+1.066% at 300 tokens | Passed |
+| Ts7: PP N=2≈30 ms | breakdown + model ≤5% | GPU graph 29.985/27.694/32.047 ms broken down; deferred part: GPU ≤0.91%, CPU up to 5.94% | **Not fully reached**; the CPU model is outside 5% |
+| Ts8: capacity 24/24/16 | ≥350 blocks, without padding | first start 316, repeat 374 at UTIL=0.93, without padding | Passed on the repeat; a different non-KV peak documented |
+| Ts9: short PP=3 | 300/32768 ×1/2/3/4 | all points; additionally 6 streams | Passed |
+| Ts10: skinny N=4 | ≥15% qkv/gate_up, N1 without losses, N1…5 bit for bit | 120/120 isolated checks; the current 4/1 is the best among those tested for the actual 7168/17408 | **Not reached**; closed without a change by the gain<5% rule |
+| Ts11: layer overheads | operations and candidates with time | PP/TP by HIP correlation, tables per layer type; candidates ≈1.8 ms/graph | Study done; ≥10% is not substantiated for a new fusion plan |
+| Ts12: PP=3, 6 streams | 125k≥28;32768×1/3/6 | 33.042; short 16.631/31.407/50.060 | Passed |
 
-Порівняння Ц2 з минулими днями є слабшим за спільне правило строгої
-основи того самого дня і приладу. Воно збережене як історичне свідчення,
-не як нове формальне парне приймання. Повна Ц1 усе одно не пройдена.
+The Ts2 comparison with past days is weaker than the common rule of a strict
+base of the same day and instrument. It is kept as historical evidence,
+not as a new formal paired acceptance. The full Ts1 is not passed anyway.
 
-## Повна PP=3-матриця, ток/с у спільному вікні
+## Full PP=3 matrix, tokens/s in the shared window
 
-| Промпт | 1 | 2 | 3 | 4 | 6 |
+| Prompt | 1 | 2 | 3 | 4 | 6 |
 |---|---:|---:|---:|---:|---:|
-| 300 | 19,442 | 37,704 | 41,474 | 50,282 | 67,396 |
-| 32768 | 16,631 | 32,038 | 31,407 | 37,715 | 50,060 |
-| 125000 | 11,961 | 24,309 | 25,273 | 26,383 | 33,042 |
+| 300 | 19.442 | 37.704 | 41.474 | 50.282 | 67.396 |
+| 32768 | 16.631 | 32.038 | 31.407 | 37.715 | 50.060 |
+| 125000 | 11.961 | 24.309 | 25.273 | 26.383 | 33.042 |
 
-Усі15 точок повні, без помилок і витіснень. 4/6 довгі збережено з
-Е5.3; різні запуски до/після reboot,316/374 блоки. Це не ізоляція
-ефекту однієї зміни. Умови та походження —
-[підсумкова матриця](2026-09-27-pp-final-matrix.md).
+All 15 points are complete, without errors and preemptions. The long 4/6 were kept from
+E5.3; different launches before/after reboot,316/374 blocks. This is not an isolation
+of the effect of one change. Conditions and provenance are in
+[the final matrix](2026-09-27-pp-final-matrix.md).
 
-## Що змінилося в коді та чим перевірено
+## What changed in the code and what it was checked with
 
-Форк `gfx1030-live`, HEAD `e7e3cfe81a`:
+Fork `gfx1030-live`, HEAD `e7e3cfe81a`:
 
-* `1e256c78ab`: кап від готових запитів і слотів, стеля ceil(N/PP).
-  Інваріанти груп, справедливості, префілу, async і без PP покрито
-  `test_pp_microbatch_cap.py`; разом scheduler/async **352 passed**,
-  25.09,146,86с. Прямий запис tool stdout збережений в історії Claude
-  `b0596742-af9d-4c9a-9c14-c099a54407c3`, timestamp16:58:37UTC.
-  Це історичний прогін; повтор без зміни коду не виконувався.
-* `799dadf3ce`: порядок осей сітки уваги виправив змішані пакети,
-  кратні3; вихід побітовий.
-* `dbeacb95f4`: налаштування Triton2 варпи / waves1. Перебір дав≈1,5×,
-  недостатньо для2×, тому за планом обрано HIP.
-* HIP v2 `92152b6749` з перевірками `889cae3364`/`e7e3cfe81a`:
-  вмикач зареєстровано в envs.py, типово triton; префіл і qlen>1 лишилися
-  на старому шляху. Уточнений Е3:66/66,0 failed,0 skipped,
-  `logs/e3-accept-2026-09-27-corrected.json`. Рецензіяv2 завершена
-  без блокерів, виправлення помилок запуску/збірки у фінальному коміті.
-* Прилади: фактичні token_ids замість кількості SSE-фрагментів,
-  звіркаusage, повнота матриць, порівнянність умов, кореляція графів,
-  fail-closed при помилці/незавершеному зразку. Завершальний CPU-набір
+* `1e256c78ab`: a cap by ready requests and slots, ceiling ceil(N/PP).
+  The invariants of groups, fairness, prefill, async and without PP are covered by
+  `test_pp_microbatch_cap.py`; together scheduler/async **352 passed**,
+  25.09, 146.86 s. The direct record of tool stdout is saved in the Claude history
+  `b0596742-af9d-4c9a-9c14-c099a54407c3`, timestamp 16:58:37 UTC.
+  This is a historical run; it was not repeated without a code change.
+* `799dadf3ce`: the order of the attention grid axes fixed mixed batches
+  that are multiples of 3; the output is bit for bit.
+* `dbeacb95f4`: tuning of Triton 2 warps / waves1. The sweep gave ≈1.5×,
+  not enough for 2×, so according to the plan HIP was chosen.
+* HIP v2 `92152b6749` with checks `889cae3364`/`e7e3cfe81a`:
+  the switch is registered in envs.py, default triton; prefill and qlen>1 remained
+  on the old path. Refined E3:66/66, 0 failed,0 skipped,
+  `logs/e3-accept-2026-09-27-corrected.json`. Review v2 was completed
+  without blockers, launch/build errors were fixed in the final commit.
+* Instruments: actual token_ids instead of the number of SSE chunks,
+  usage check, completeness of matrices, comparability of conditions, correlation of graphs,
+  fail-closed on an error/incomplete sample. The final CPU set is
   **18/18**, `logs/cpu-tests-2026-09-27-final.log`.
-* Е6.1: базові20 точок і120побітових звірок ізольованого перебору.
-  Встановлений `_rocm_C` та форк під час досліду не змінювалися.
+* E6.1: base 20 points and 120 bit-wise checks of the isolated sweep.
+  The installed `_rocm_C` and the fork were not changed during the experiment.
 
-## Відступи, невдалі спроби й межі доказу
+## Deviations, failed attempts and limits of proof
 
-1. `rocprofv3` під torch не працював (error16). Замість його лічильників
-   використано метадані Triton й еталон читання463 ГБ/с проти 66 у ядрі.
-   Деталі Е2: `work/reports/e2-attention-decode-notes.md`.
-2. Перший HIP v1 був правильний, але повільний; замінений v2. Старий
-   час мікростенда включав службові операції, уточнений рахує лише
-   увагу та reduce. Обидва збережено, не змішано.
-3. Початкові довгі TP-оцінки SSE замінено точною пароюtoken_ids_v2
-   одного дня/засівів/умов. Це кількість доставлених токенів, не
-   часові мітки внутрішнього завершення кожного GPU-токена.
-4. PPL викликав OOM у logits при 8192/2048; контроль префілу винесено
-   в окремі запуски128/128. Його не видаємо за якість HIP-декоду.
-   Greedy-тексти різні між ядрами, повтори кожного точні. Ліміт256
-   часто обрізає reasoning; це обмеження зразків, не доведена деградація.
-5. Е5.0 фактично мав уже правку капу; для1/3/6 групи незмінні.
-   Е5.1б окремо ізолював налаштування Triton. Старі оцінні3/4 потоки
-   не змішуються з новою точною матрицею.
-6. Профіль PP повторено після SDMA-збою. Він сповільнює сервер;
-   широкий часовий фільтр TP домішував префіл. Заміна на HIP correlation
-   відокремила граф декоду. CPU/GPU перекриваються, твердження про
-   синхронність hipGraphLaunch відкликано; повна модель ще неточна.
-7. Reboot перервав перший Е5.3на4 SIGTERM/143; його не зараховано.
-   Завершені6 не повторювалися. Місткість316→374 пояснюється виміряним
-   non-KV8,84→7,75 ГіБ; холодна компіляція — гіпотеза, не доказ, що
-   потрібен reboot для місткості.
-8. Е5.4 лишено на Triton, бо Е4 не пройдений. Серверні групи обмежені
-   timeout3540 зі штатною зупинкою; дев’ять потоків не пробувалися.
-9. Історичний qkv4096 не дорівнює фактичному gated qkv 7168.
-   Виграш40,4% часу на старій формі не зараховано до Ц10. Перший
-   ізольований графовий прилад тримав старий stream і виміряв порожній
-   граф — його часи відкинуто. У v2 потік береться під час capture,
-   replay мусить перезаписати NaN; саме v2 є доказом.
-10. Окреме TP-приймання skinny та реалізація фузій не запускалися:
-    немає кандидатної правки з потрібним виграшем. Це умовні кроки
-    плану, їхні передумови не настали.
+1. `rocprofv3` did not work under torch (error16). Instead of its counters,
+   Triton metadata and a read reference of 463 GB/s against 66 in the kernel were used.
+   E2 details: `work/reports/e2-attention-decode-notes.md`.
+2. The first HIP v1 was correct but slow; it was replaced by v2. The old
+   microbenchmark time included housekeeping operations, the refined one counts only
+   attention and reduce. Both are kept, not mixed.
+3. The initial long TP SSE estimates were replaced with an exact token_ids_v2 pair
+   of one day/seeds/conditions. This is the number of delivered tokens, not
+   timestamps of the internal completion of each GPU token.
+4. PPL caused OOM in logits at 8192/2048; the prefill control was moved
+   into separate runs 128/128. We do not present it as HIP decode quality.
+   The greedy texts differ between kernels, repeats of each are exact. The limit of 256
+   often cuts off reasoning; this is a limitation of the samples, not proven degradation.
+5. E5.0 actually already had the cap change; for 1/3/6 the groups are unchanged.
+   E5.1b separately isolated the Triton tuning. The old estimated 3/4 streams
+   are not mixed with the new exact matrix.
+6. The PP profile was repeated after an SDMA failure. It slows down the server;
+   the wide TP time filter mixed in prefill. Replacing it with HIP correlation
+   separated the decode graph. CPU/GPU overlap, the claim about the
+   synchronicity of hipGraphLaunch was withdrawn; the full model is still inexact.
+7. A reboot interrupted the first E5.3 at 4 with SIGTERM/143; it was not counted.
+   The completed 6 were not repeated. The capacity 316→374 is explained by the measured
+   non-KV 8.84→7.75 GiB; cold compilation is a hypothesis, not proof that
+   a reboot is needed for capacity.
+8. E5.4 was left on Triton, because E4 is not passed. Server groups are limited
+   by timeout 3540 with a proper stop; nine streams were not tried.
+9. The historical qkv4096 does not equal the actual gated qkv 7168.
+   A gain of 40.4% in time on the old shape was not counted towards Ts10. The first
+   isolated graph instrument kept the old stream and measured an empty
+   graph — its times were discarded. In v2 the stream is taken during capture,
+   the replay must overwrite NaN; v2 is the proof.
+10. A separate TP acceptance of skinny and the implementation of fusions were not launched:
+    there is no candidate change with the required gain. These are conditional steps
+    of the plan, their preconditions did not occur.
 
-## Докази й остаточне рішення
+## Evidence and final decision
 
-* [Е3–Е4, точна пара та якість](2026-09-27-decode-continuation.md).
-* [PP-складники й межа моделі](2026-09-27-pp-step-cost.md).
-* [Місткість та довгі4/6](2026-09-27-pp-capacity.md).
-* [ПовнаPP-матриця](2026-09-27-pp-final-matrix.md).
-* [Skinny: основа і перебір](2026-09-27-skinny-study.md).
-* [Дрібні операції на шар](2026-09-27-layer-overhead.md).
+* [E3–E4, exact pair and quality](2026-09-27-decode-continuation.md).
+* [PP components and the limit of the model](2026-09-27-pp-step-cost.md).
+* [Capacity and long 4/6](2026-09-27-pp-capacity.md).
+* [Full PP matrix](2026-09-27-pp-final-matrix.md).
+* [Skinny: base and sweep](2026-09-27-skinny-study.md).
+* [Small operations per layer](2026-09-27-layer-overhead.md).
 
-План завершується звітом із невиконаними цілями, як передбачено Е7.
-Він не дає підстав оголосити всі оптимізації успішними чи змінити
-типову увагу. Подальша робота для стеліPP, повноїCPU-моделі, ширшого
-приймання якості або інших skinny-реалізацій потребує нового дослідження;
-їх тут не позначено виконаними. Дефекти без достатнього доказу лишаються
-відкритими. Підняття бойової служби не входило до цього плану.
+The plan ends with a report with unmet goals, as provided for by E7.
+It gives no grounds to declare all speed-ups successful or to change the
+default attention. Further work for the PP ceiling, a full CPU model, broader
+quality acceptance or other skinny implementations needs a new study;
+they are not marked here as done. Defects without sufficient proof remain
+open. Bringing up the production service was not part of this plan.

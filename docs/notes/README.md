@@ -1,6 +1,9 @@
-# Working notes (Ukrainian, unedited)
+# Working notes (translated from Ukrainian)
 
-These are the working notes of the project, kept in Ukrainian. The only changes are
+These are the working notes of the project, translated into English from the Ukrainian
+originals; the Ukrainian text is in the git history (tag `v0.1.0`). Numbers, code and
+links were compared with the originals by script. Labels of plan items are
+transliterated (`Ts10`, `E5.1b`). Besides the translation, the only changes are
 privacy substitutions, the removal of sections about the author's local client
 setup and private disks, links into a local checkout reduced to plain text, and one
 dated correction in `measurements/perf-numbers.md`. Host names, network addresses,
@@ -12,8 +15,8 @@ the measurements and decisions behind it. Links between the notes resolve. Paths
 such as `work/...` and `tests/tools/...` belong to the working repository, which is
 not public.
 
-The notes were written during development with AI coding assistants: «підагент»
-(subagent) and names such as `agy`, Sonnet or Claude refer to them. A claim that a
+The notes were written during development with AI coding assistants: "subagent"
+and names such as `agy`, Sonnet or Claude refer to them. A claim that a
 note attributes to an assistant is not a measurement.
 
 ## Index

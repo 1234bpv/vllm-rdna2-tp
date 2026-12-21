@@ -1,103 +1,103 @@
-# RDNA 2 (gfx1030): витяги з ISA для оптимізації матричного множення
+# RDNA 2 (gfx1030): ISA excerpts for matrix multiplication tuning
 
-⚠️ **Походження й межа довіри.** Основний текст нижче — звіт підагента
-(`ag-researcher`, 01.09.2026), що опрацьовував довідник AMD «RDNA 2
-Instruction Set Architecture Reference Guide». Звіт підагента НЕ є доказом:
-частину його тверджень перевірено власними замірами (розділ «Перевірене
-власними замірами» в кінці), решта лишається переказом джерела. Там, де
-твердження суперечить нашому заміру, вірити слід заміру.
+⚠️ **Provenance and limit of trust.** The main text below is a report of a subagent
+(`ag-researcher`, 01.09.2026) that worked through the AMD reference "RDNA 2
+Instruction Set Architecture Reference Guide". A subagent's report is NOT proof:
+part of its claims was checked by our own measurements (section "Verified by
+our own measurements" at the end), the rest remains a retelling of the source. Where
+a claim contradicts our measurement, the measurement should be believed.
 
-# AMD RDNA 2 Instruction Set Architecture: Аналітичний звіт та витяги для оптимізації матричного множення (GEMM) на gfx1030 (RX 6800)
+# AMD RDNA 2 Instruction Set Architecture: Analytical report and excerpts for tuning matrix multiplication (GEMM) on gfx1030 (RX 6800)
 
-**Цільова архітектура:** RDNA 2 / GFX1030 (AMD Radeon RX 6800, 60 Compute Units / 30 WGP, режим Wave32).  
-**Базовий документ:** AMD *«“RDNA 2” Instruction Set Architecture: Reference Guide»* (Doc ID: 70648 / Nov 2020), доповнений офіційними посібниками *AMD RDNA 2 Microarchitecture* та *AMD GPU ISA / OpenCL / ROCm Programming Guides*.
+**Target architecture:** RDNA 2 / GFX1030 (AMD Radeon RX 6800, 60 Compute Units / 30 WGP, Wave32 mode).  
+**Base document:** AMD *"“RDNA 2” Instruction Set Architecture: Reference Guide"* (Doc ID: 70648 / Nov 2020), supplemented by the official manuals *AMD RDNA 2 Microarchitecture* and *AMD GPU ISA / OpenCL / ROCm Programming Guides*.
 
 ---
 
-### 📌 Примітка щодо методології звіту:
-* **[З документа: Розділ X.X]** — прямі положення, числові константи, правила й апаратні формулювання безпосередньо з офіційної документації AMD ISA.
-* **[Мікроархітектурне уточнення]** — параметри конкретного кристала Navi 21 (gfx1030 / RX 6800), які є частиною фізичної реалізації чипа, але виходять за межі абстрактної специфікації бінарного кодування ISA.
-* **[Висновки та рекомендації для GEMM]** — аналітичні висновки щодо причин обмеження швидкодії ядра (ККД ~29%) та важелів підвищення продуктивності до теоретичної межі 98,3 TOPS.
-* Якщо певний параметр відсутній у довіднику ISA — прямо зазначено: *«у документі не знайдено»*.
+### 📌 Note on the methodology of the report:
+* **[From the document: Section X.X]** — direct statements, numeric constants, rules and hardware formulations straight from the official AMD ISA documentation.
+* **[Microarchitectural clarification]** — parameters of the specific Navi 21 die (gfx1030 / RX 6800), which are part of the physical implementation of the chip but go beyond the abstract specification of the ISA binary encoding.
+* **[Conclusions and recommendations for GEMM]** — analytical conclusions about the causes of the kernel's performance limitation (efficiency ~29%) and the levers for raising performance to the theoretical limit of 98.3 TOPS.
+* If a certain parameter is absent from the ISA reference — it is stated directly: *"not found in the document"*.
 
 ---
 
 ## 1. Local Data Share (LDS)
 
-### 1.1. Організація банків і ширина
-* **[З документа: Розділ 2.2 / Розділ 10 «Data Share Operations»]**:
-  * Обсяг LDS: **128 КіБ на один процесор робочої групи (Workgroup Processor, WGP)** (або 64 КіБ на логічний Compute Unit / подвійний SIMD; максимальний ліміт адресації для однієї робочої групи у програмі становить 64 КіБ).
-  * Кількість банків: **64 банки** (апаратно розділені на дві групи по 32 банки, асоційовані з парою SIMD32 у складі WGP).
-  * Ширина банку: **4 байти (1 DWORD / 32 біти)**.
-  * Кожен банк є незалежно адресованим двопортовим модулем RAM (1 читання / 1 запис за такт).
+### 1.1. Bank organization and width
+* **[From the document: Section 2.2 / Section 10 "Data Share Operations"]**:
+  * LDS size: **128 KiB per Workgroup Processor (WGP)** (or 64 KiB per logical Compute Unit / dual SIMD; the maximum addressing limit for one workgroup in a program is 64 KiB).
+  * Number of banks: **64 banks** (split in hardware into two groups of 32 banks, associated with a pair of SIMD32 within the WGP).
+  * Bank width: **4 bytes (1 DWORD / 32 bits)**.
+  * Each bank is an independently addressed dual-port RAM module (1 read / 1 write per cycle).
 
-### 1.2. Фази доступу хвилі (Wave32) для різних інструкцій
-* **[З документа: Розділ 10.1–10.3 / Розділ 12.5 «DS Instructions»]**:
-  * Доступ хвилі до LDS виконується **фазами** (phases). У кожній фазі кросбар LDS здатен обслужити до 32 незалежних 32-бітних звернень (по одному DWORD на банк із 32 банків).
-  * **`ds_read_b32`** (32 біти на смугу):
-    * Wave32 читає 32 × 1 DWORD = 32 звернення.
-    * **Кількість фаз:** **1 фаза** (32 смуги у фазі). За відсутності конфліктів обслуговується за 1 такт кросбара.
-  * **`ds_read_b64`** (64 біти / 2 DWORD на смугу):
-    * Wave32 читає 32 × 2 DWORD = 64 звернення.
-    * **Кількість фаз:** **2 фази** (по 16 смуг у фазі або 2 послідовні підцикли по 32 банки).
-  * **`ds_read_b128`** (128 бітів / 4 DWORD на смугу):
-    * Wave32 читає 32 × 4 DWORD = 128 звернень.
-    * **Кількість фаз:** **4 фази** (по 8 смуг у фазі або 4 підцикли по 32 банки).
-  * **`ds_read2_b32`** (читання двох незалежних 32-бітних значень за двома зсувами `offset0`, `offset1` на смугу):
-    * Wave32 виконує 32 × 2 = 64 окремі адресації DWORD.
-    * **Кількість фаз:** **2 фази** (по 16 смуг у фазі).
-  * **`ds_read2_b64`** (читання двох незалежних 64-бітних значень):
-    * Wave32 виконує 32 × 4 = 128 окремих звернень до DWORD.
-    * **Кількість фаз:** **4 фази** (по 8 смуг у фазі).
-  *(Примітка: для режиму Wave64 кількість фаз подвоюється: 2, 4, 8 і 8 відповідно).*
+### 1.2. Wave (Wave32) access phases for different instructions
+* **[From the document: Section 10.1–10.3 / Section 12.5 "DS Instructions"]**:
+  * A wave's access to LDS is performed in **phases**. In each phase the LDS crossbar can serve up to 32 independent 32-bit accesses (one DWORD per bank of the 32 banks).
+  * **`ds_read_b32`** (32 bits per lane):
+    * Wave32 reads 32 × 1 DWORD = 32 accesses.
+    * **Number of phases:** **1 phase** (32 lanes in the phase). In the absence of conflicts it is served in 1 crossbar cycle.
+  * **`ds_read_b64`** (64 bits / 2 DWORD per lane):
+    * Wave32 reads 32 × 2 DWORD = 64 accesses.
+    * **Number of phases:** **2 phases** (16 lanes per phase or 2 sequential subcycles of 32 banks each).
+  * **`ds_read_b128`** (128 bits / 4 DWORD per lane):
+    * Wave32 reads 32 × 4 DWORD = 128 accesses.
+    * **Number of phases:** **4 phases** (8 lanes per phase or 4 subcycles of 32 banks each).
+  * **`ds_read2_b32`** (reading two independent 32-bit values at two offsets `offset0`, `offset1` per lane):
+    * Wave32 performs 32 × 2 = 64 separate DWORD addressings.
+    * **Number of phases:** **2 phases** (16 lanes per phase).
+  * **`ds_read2_b64`** (reading two independent 64-bit values):
+    * Wave32 performs 32 × 4 = 128 separate DWORD accesses.
+    * **Number of phases:** **4 phases** (8 lanes per phase).
+  *(Note: for Wave64 mode the number of phases doubles: 2, 4, 8 and 8 respectively).*
 
-### 1.3. Визначення конфлікту банків (Bank Conflict)
-* **[З документа: Розділ 10.3 «Bank Conflicts»]**:
-  * **Що САМЕ є конфліктом:** Конфлікт виникає тоді, коли дві або більше смуг у межах **однієї фази** звертаються до **різних адрес пам'яті (різних DWORD)**, залишок від ділення яких на кількість банків збігається:
+### 1.3. Definition of a bank conflict
+* **[From the document: Section 10.3 "Bank Conflicts"]**:
+  * **What EXACTLY is a conflict:** A conflict arises when two or more lanes within **one phase** access **different memory addresses (different DWORDs)** whose remainder after division by the number of banks coincides:
     $$\text{Bank Index} = \left(\frac{\text{Address in Bytes}}{4}\right) \pmod{32}$$
-    Якщо $\text{Bank}_A = \text{Bank}_B$, але $\text{Address}_A \ne \text{Address}_B$, апаратний арбітр серіалізує запити. Кожен конфлікт додає додатковий такт затримки (extra phase cycle).
+    If $\text{Bank}_A = \text{Bank}_B$ but $\text{Address}_A \ne \text{Address}_B$, the hardware arbiter serializes the requests. Each conflict adds an extra cycle of delay (extra phase cycle).
 
-### 1.4. Оптимізація широкомовлення (Broadcast / Multicast)
-* **[З документа: Розділ 10.3]**:
-  * **ТАК, підтримується:** Якщо декілька смуг (або всі 32 смуги хвилі) у фазі звертаються до **однієї й тієї самої адреси** ($\text{Address}_A = \text{Address}_B$), конфлікт банків **НЕ виникає**.
-  * Банк зчитує 32-бітне значення один раз і через широкомовну мережу кросбара транслює його всім смугам, що запитують, за 1 такт без втрати продуктивності.
+### 1.4. Broadcast / multicast optimization
+* **[From the document: Section 10.3]**:
+  * **YES, it is supported:** If several lanes (or all 32 lanes of a wave) in a phase access **one and the same address** ($\text{Address}_A = \text{Address}_B$), a bank conflict **does NOT arise**.
+  * The bank reads the 32-bit value once and, through the crossbar's broadcast network, delivers it to all requesting lanes in 1 cycle without loss of performance.
 
-### 1.5. Вимоги до вирівнювання (Alignment)
-* **[З документа: Розділ 10.2 / Розділ 12.5]**:
-  * **`b64` (`ds_read_b64`, `ds_write_b64`):** Базова адреса та зміщення мають бути природно вирівняні за межею **8 байтів** (64 біти, біти адреси `[2:0] == 000`).
-  * **`b128` (`ds_read_b128`, `ds_write_b128`):** Адреса має бути природно вирівняна за межею **16 байтів** (128 бітів, біти адреси `[3:0] == 0000`).
-  * **`ds_read2_b32` / `ds_read2_b64`:** Поля зміщення `OFFSET0` та `OFFSET1` кодуються як 8-бітні цілі:
-    * Для `ds_read2_b32` зміщення масштабуються на 4 байти (DWORD).
-    * Для `ds_read2_b64` зміщення масштабуються на 8 байтів (QWORD).
-    * У варіантах `ds_read2st64_b32` та `ds_read2st64_b64` зміщення додатково множаться на 64 (stride-64), що дає змогу звертатися з кроком 256 / 512 байтів без обчислення адреси в VGPR.
+### 1.5. Alignment requirements
+* **[From the document: Section 10.2 / Section 12.5]**:
+  * **`b64` (`ds_read_b64`, `ds_write_b64`):** The base address and offset must be naturally aligned to an **8-byte** boundary (64 bits, address bits `[2:0] == 000`).
+  * **`b128` (`ds_read_b128`, `ds_write_b128`):** The address must be naturally aligned to a **16-byte** boundary (128 bits, address bits `[3:0] == 0000`).
+  * **`ds_read2_b32` / `ds_read2_b64`:** The offset fields `OFFSET0` and `OFFSET1` are encoded as 8-bit integers:
+    * For `ds_read2_b32` the offsets are scaled by 4 bytes (DWORD).
+    * For `ds_read2_b64` the offsets are scaled by 8 bytes (QWORD).
+    * In the `ds_read2st64_b32` and `ds_read2st64_b64` variants the offsets are additionally multiplied by 64 (stride-64), which allows accessing with a step of 256 / 512 bytes without computing the address in a VGPR.
 
 ---
 
-## 2. Регістри (VGPR) та модель зайнятості (Occupancy)
+## 2. Registers (VGPR) and the occupancy model
 
-### 2.1. Фізичний обсяг файлу VGPR на SIMD
-* **[З документа: Розділ 2.2 / Розділ 3.1 «Vector Registers»]**:
-  * Кожен фізичний блок SIMD32 у RDNA 2 містить **1024 фізичні векторні 32-бітні регістри на смугу (lane)**.
-  * Загальний фізичний обсяг VGPR-файлу одного SIMD32 становить:
-    $$1024 \text{ entries} \times 32 \text{ lanes} \times 4 \text{ bytes} = 128\text{ КіБ на SIMD32}$$
-  * Оскільки WGP містить 4 блоки SIMD32, сумарний обсяг векторних регістрів на один WGP складає 512 КіБ (на всі 30 WGP карти RX 6800 — 15,36 МіБ VGPR).
+### 2.1. Physical size of the VGPR file per SIMD
+* **[From the document: Section 2.2 / Section 3.1 "Vector Registers"]**:
+  * Each physical SIMD32 unit in RDNA 2 contains **1024 physical vector 32-bit registers per lane**.
+  * The total physical size of the VGPR file of one SIMD32 is:
+    $$1024 \text{ entries} \times 32 \text{ lanes} \times 4 \text{ bytes} = 128\text{ KiB per SIMD32}$$
+  * Since a WGP contains 4 SIMD32 units, the total vector register size per WGP is 512 KiB (for all 30 WGPs of the RX 6800 card — 15.36 MiB of VGPRs).
 
-### 2.2. Крок виділення регістрів (Allocation Granularity)
-* **[З документа: Розділ 3.1 / Розділ 4.1]**:
-  * У режимі **Wave32** виділення VGPR виконується з кроком **16 регістрів (DWords) на хвилю**.
-  * *(Мікроархітектурне уточнення: компілятор/апаратний планувальник округлює кількість потрібних хвилі VGPR до найближчого кратного 16. Наприклад, якщо ядро вимагає 65 VGPR, буде виділено 80 VGPR).*
-  * *(Для порівняння: у режимі Wave64 крок виділення становить 32 регістри).*
+### 2.2. Register allocation step (Allocation Granularity)
+* **[From the document: Section 3.1 / Section 4.1]**:
+  * In **Wave32** mode VGPRs are allocated in steps of **16 registers (DWords) per wave**.
+  * *(Microarchitectural clarification: the compiler/hardware scheduler rounds the number of VGPRs needed by a wave up to the nearest multiple of 16. For example, if a kernel requires 65 VGPRs, 80 VGPRs are allocated).*
+  * *(For comparison: in Wave64 mode the allocation step is 32 registers).*
 
-### 2.3. Розрахунок кількості хвиль на SIMD та апаратний максимум
-* **[З документа: Розділ 2.2 / Розділ 3.1]**:
-  * **Апаратний максимум хвиль на SIMD32:** **16 хвиль (wave slots)** на один SIMD32 (відповідно, до 32 хвиль на пару CU / 64 хвилі на один WGP).
-  * **Формула розрахунку максимальної кількості хвиль за VGPR:**
+### 2.3. Computing the number of waves per SIMD and the hardware maximum
+* **[From the document: Section 2.2 / Section 3.1]**:
+  * **Hardware maximum of waves per SIMD32:** **16 waves (wave slots)** per SIMD32 (accordingly, up to 32 waves per CU pair / 64 waves per WGP).
+  * **Formula for the maximum number of waves by VGPR:**
     $$\text{Max Waves per SIMD} = \min\left(16, \; \left\lfloor \frac{1024}{\text{round\_up}(\text{VGPR\_count}, 16)} \right\rfloor \right)$$
-  * **Таблиця залежності зайнятості (Occupancy) від кількості VGPR (Wave32):**
+  * **Table of the dependence of occupancy on the number of VGPRs (Wave32):**
 
-| Використано VGPR на хвилю | Виділено апаратно | Хвиль на SIMD32 | Теоретична зайнятість (Occupancy) |
+| VGPRs used per wave | Allocated in hardware | Waves per SIMD32 | Theoretical occupancy |
 | :---: | :---: | :---: | :---: |
-| $\le 64$ | 64 | **16** | 100% (максимум) |
+| $\le 64$ | 64 | **16** | 100% (maximum) |
 | 65 – 80 | 80 | **12** | 75% |
 | 81 – 96 | 96 | **10** | 62.5% |
 | 97 – 112 | 112 | **9** | 56.25% |
@@ -108,284 +108,284 @@ Instruction Set Architecture Reference Guide». Звіт підагента НЕ
 
 ---
 
-## 3. Видача та виконання інструкцій (Instruction Issue & Pipelines)
+## 3. Instruction issue and execution (Instruction Issue & Pipelines)
 
-### 3.1. Темп видачі інструкцій на SIMD
-* **[З документа: Розділ 2.3 «Instruction Pipeline» / Розділ 3.2]**:
-  * Кожен блок SIMD32 має власний планувальник видачі інструкцій, який видає **1 інструкцію за такт**.
-  * Планувальник вибирає готову до виконання хвилю з пулу активних хвиль (wave slots) SIMD32 за пріоритетною чергою (round-robin / priority).
+### 3.1. Instruction issue rate per SIMD
+* **[From the document: Section 2.3 "Instruction Pipeline" / Section 3.2]**:
+  * Each SIMD32 unit has its own instruction issue scheduler, which issues **1 instruction per cycle**.
+  * The scheduler selects a ready-to-execute wave from the pool of active waves (wave slots) of the SIMD32 by a priority queue (round-robin / priority).
 
-### 3.2. Одночасне виконання інструкцій різних типів
-* **[З документа: Розділ 2.3 / Розділ 3.2]**:
-  * **ТАК, конвеєри повністю розділені й працюють незалежно.** У складі обчислювального блоку паралельно функціонують окремі функціональні виконавчі тракти:
-    1. **VALU Pipeline** (векторні математичні операції VOP1, VOP2, VOP3, VOP3P, DPP).
-    2. **SALU / SMEM Pipeline** (скалярні операції та константні читання SGPR).
-    3. **LDS (Data Share) Pipeline** (читання, запис, атомарні операції LDS).
-    4. **Vector Memory (VMEM) Pipeline** (буферні, глобальні, плоскі завантаження/збереження).
+### 3.2. Simultaneous execution of instructions of different types
+* **[From the document: Section 2.3 / Section 3.2]**:
+  * **YES, the pipelines are fully separated and work independently.** Within a compute unit, separate functional execution paths operate in parallel:
+    1. **VALU Pipeline** (vector math operations VOP1, VOP2, VOP3, VOP3P, DPP).
+    2. **SALU / SMEM Pipeline** (scalar operations and constant SGPR reads).
+    3. **LDS (Data Share) Pipeline** (LDS reads, writes, atomic operations).
+    4. **Vector Memory (VMEM) Pipeline** (buffer, global, flat loads/stores).
     5. **Branch / Export / Message Unit**.
-  * Після видачі інструкції у відповідний тракт (наприклад, завантаження з глобальної пам'яті чи читання LDS) цей тракт виконує операцію асинхронно, звільняючи планувальник SIMD для видачі наступних інструкцій іншим конвеєрам.
+  * After an instruction is issued to the corresponding path (for example, a load from global memory or an LDS read), that path performs the operation asynchronously, freeing the SIMD scheduler to issue subsequent instructions to other pipelines.
 
-### 3.3. Суміщення конвеєрів для однієї хвилі (Single Wave Co-execution)
-* **[З документа: Розділ 3.2 / Розділ 4.4]**:
-  * **ТАК, на рівні асинхронного перекриття (Latency Hiding).**
-  * Одинарна хвиля може видати інструкцію векторного читання пам'яті (`buffer_load`) або читання LDS (`ds_read`), і вже на наступному такті видавати незалежні інструкції VALU або SALU, не чекаючи завершення пам'яті, аж доки не зустріне явну інструкцію очікування `s_waitcnt`.
-  * **[У документі зазначено відсутність]**: Суперскалярної видачі кількох інструкцій *в один і той самий такт для однієї хвилі* (наприклад, одночасна подвійна видача двох VALU за 1 такт — VOPD) у RDNA 2 **немає** (це з'явилося лише в RDNA 3). Видача суворо одноінструкційна (1 інструкція / такт / SIMD), але конвеєри перекриваються у часі.
+### 3.3. Overlapping pipelines for a single wave (Single Wave Co-execution)
+* **[From the document: Section 3.2 / Section 4.4]**:
+  * **YES, at the level of asynchronous overlap (Latency Hiding).**
+  * A single wave can issue a vector memory read instruction (`buffer_load`) or an LDS read (`ds_read`), and already on the next cycle issue independent VALU or SALU instructions without waiting for the memory to complete, until it meets an explicit wait instruction `s_waitcnt`.
+  * **[The document states absence]**: There is **no** superscalar issue of several instructions *in one and the same cycle for one wave* (for example, a simultaneous dual issue of two VALU in 1 cycle — VOPD) in RDNA 2 (it appeared only in RDNA 3). Issue is strictly single-instruction (1 instruction / cycle / SIMD), but the pipelines overlap in time.
 
-### 3.4. Кількість хвиль для приховування затримки VALU
-* **[З документа: Розділ 2.3 / Розділ 6 «Vector ALU Operations»]**:
-  * Латентність виконання залежної інструкції VALU $\to$ VALU становить **4 такти**.
-  * Для повного усунення бульбашок конвеєра (stalls) при послідовних залежних операціях VALU потрібно щонайменше **4 готові хвилі на SIMD32** (4 waves $\times$ 1 такт видачі = 4 такти конвеєра), або еквівалентний рівень незалежності інструкцій усередині однієї хвилі ($\text{ILP} \ge 4$).
-
----
-
-## 4. Затримки та правила синхронізації (Latencies & Waits)
-
-### 4.1. Латентність залежностей VALU-VALU
-* **[З документа: Розділ 2.3 / Розділ 6]**:
-  * Конвеєрна затримка залежності VALU-to-VALU (Raw Data Dependency) становить **4 такти**. Якщо результат попередньої векторної операції потрібен наступній безпосередньо, вона може стартувати через 4 такти без додаткових штрафів.
-
-### 4.2. Правила роботи лічильників `s_waitcnt`
-* **[З документа: Розділ 4.4 «Wait States» / Розділ 12.4 «SOPK / SOPP Instructions»]**:
-  * Інструкція `s_waitcnt` блокує виконання хвилі, доки відповідні апаратні лічильники незавершених операцій у польоті не стануть меншими або рівними за вказане значення:
-    * **`vmcnt(N)` (Vector Memory Count):** Лічильник незавершених векторних читань з глобальної/буферної пам'яті (`global_load`, `buffer_load`) та семплерів. `s_waitcnt vmcnt(0)` чекає запису всіх завантажених даних у VGPR.
-    * **`lgkmcnt(N)` (LDS, GDS, KCACHE, Message Count):** Лічильник операцій з LDS (`ds_read`, `ds_write`), GDS, константного скалярного кешу SMEM (`s_buffer_load`, `s_load`) та повідомлень. `s_waitcnt lgkmcnt(0)` гарантує готовність даних LDS / SMEM у регістрах.
-    * **`vscnt(N)` (Vector Store Count):** Введений в RDNA лічильник незавершених операцій запису у векторну пам'ять (`global_store`, `buffer_store`). `s_waitcnt vscnt(0)` гарантує, що всі збереження зафіксовані в L0/L2.
-    * **`expcnt(N)` (Export Count):** Лічильник експортних операцій для кадрового буфера / вершин.
-
-### 4.3. Затримка звернення до LDS
-* **[З документа: Розділ 10]**:
-  * Точне фіксоване число тактів затримки конвеєра в ISA reference guide не задається, оскільки доступ до LDS є асинхронним і регулюється через `lgkmcnt`.
-  * **[Мікроархітектурне уточнення / RGP Profile]**: Базова затримка безконфліктного читання `ds_read_b32` від видачі інструкції до доступності результату в VGPR становить приблизно **16–20 тактів** (включаючи проходження черги, кросбара, читання пам'яті та зворотний запис у VGPR). Кожен конфлікт банків додає від +1 до +4 тактів затримки на кожну фазу.
+### 3.4. Number of waves to hide VALU latency
+* **[From the document: Section 2.3 / Section 6 "Vector ALU Operations"]**:
+  * The execution latency of a dependent VALU $\to$ VALU instruction is **4 cycles**.
+  * To fully eliminate pipeline bubbles (stalls) on consecutive dependent VALU operations, at least **4 ready waves per SIMD32** are needed (4 waves $\times$ 1 issue cycle = 4 pipeline cycles), or an equivalent level of instruction independence within one wave ($\text{ILP} \ge 4$).
 
 ---
 
-## 5. Інструкції матричного добутку (Родина `v_dot`)
+## 4. Latencies and synchronization rules (Latencies & Waits)
 
-### 5.1. Повний перелік інструкцій родини `v_dot` у RDNA 2
-* **[З документа: Розділ 6.4 / Розділ 12.3 «VOP2, VOP3, VOP3P Instructions»]**:
-  У мікроархітектурі RDNA 2 (gfx1030) реалізовано наступний набір векторних інструкцій скалярного/крапкового добутку:
+### 4.1. Latency of VALU-VALU dependencies
+* **[From the document: Section 2.3 / Section 6]**:
+  * The pipeline latency of a VALU-to-VALU dependency (Raw Data Dependency) is **4 cycles**. If the result of a previous vector operation is needed by the next one directly, it can start after 4 cycles without extra penalties.
+
+### 4.2. Rules of operation of the `s_waitcnt` counters
+* **[From the document: Section 4.4 "Wait States" / Section 12.4 "SOPK / SOPP Instructions"]**:
+  * The `s_waitcnt` instruction blocks execution of a wave until the corresponding hardware counters of outstanding in-flight operations become less than or equal to the specified value:
+    * **`vmcnt(N)` (Vector Memory Count):** Counter of outstanding vector reads from global/buffer memory (`global_load`, `buffer_load`) and samplers. `s_waitcnt vmcnt(0)` waits for all loaded data to be written into VGPRs.
+    * **`lgkmcnt(N)` (LDS, GDS, KCACHE, Message Count):** Counter of operations with LDS (`ds_read`, `ds_write`), GDS, the SMEM constant scalar cache (`s_buffer_load`, `s_load`) and messages. `s_waitcnt lgkmcnt(0)` guarantees that LDS / SMEM data are ready in registers.
+    * **`vscnt(N)` (Vector Store Count):** Counter, introduced in RDNA, of outstanding write operations to vector memory (`global_store`, `buffer_store`). `s_waitcnt vscnt(0)` guarantees that all stores are committed in L0/L2.
+    * **`expcnt(N)` (Export Count):** Counter of export operations for the frame buffer / vertices.
+
+### 4.3. LDS access latency
+* **[From the document: Section 10]**:
+  * An exact fixed number of pipeline latency cycles is not given in the ISA reference guide, since LDS access is asynchronous and regulated through `lgkmcnt`.
+  * **[Microarchitectural clarification / RGP Profile]**: The base latency of a conflict-free `ds_read_b32` read from instruction issue to availability of the result in a VGPR is approximately **16–20 cycles** (including passing through the queue, the crossbar, the memory read and the write-back into the VGPR). Each bank conflict adds +1 to +4 cycles of delay per phase.
+
+---
+
+## 5. Matrix dot-product instructions (the `v_dot` family)
+
+### 5.1. Full list of instructions of the `v_dot` family in RDNA 2
+* **[From the document: Section 6.4 / Section 12.3 "VOP2, VOP3, VOP3P Instructions"]**:
+  The RDNA 2 microarchitecture (gfx1030) implements the following set of vector scalar/dot product instructions:
 
 1. **`v_dot2_f32_f16` / `v_dot2c_f32_f16`**:  
-   Скалярний добуток двох пар FP16 з накопиченням у FP32:
+   Dot product of two FP16 pairs with accumulation in FP32:
    $$\text{Dst.f32} = S0\text{.f16}[0] \times S1\text{.f16}[0] + S0\text{.f16}[1] \times S1\text{.f16}[1] + S2\text{.f32}$$
 2. **`v_dot2_i32_i16` / `v_dot2c_i32_i16`**:  
-   Добуток двох пар 16-бітних знакових цілих з накопиченням у INT32.
+   Product of two pairs of 16-bit signed integers with accumulation in INT32.
 3. **`v_dot2_u32_u16` / `v_dot2c_u32_u16`**:  
-   Добуток двох пар 16-бітних беззнакових цілих з накопиченням у UINT32.
-4. **`v_dot4_i32_i8` / `v_dot4c_i32_i8`** (основна інструкція для INT8 GEMM / DP4a):  
-   Скалярний добуток чотирьох пар 8-бітних знакових цілих з накопиченням у 32-бітне ціле:
+   Product of two pairs of 16-bit unsigned integers with accumulation in UINT32.
+4. **`v_dot4_i32_i8` / `v_dot4c_i32_i8`** (the main instruction for INT8 GEMM / DP4a):  
+   Dot product of four pairs of 8-bit signed integers with accumulation in a 32-bit integer:
    $$\text{Dst.i32} = \sum_{i=0}^3 (S0\text{.i8}[i] \times S1\text{.i8}[i]) + S2\text{.i32}$$
 5. **`v_dot4_u32_u8` / `v_dot4c_u32_u8`**:  
-   Добуток чотирьох пар 8-бітних беззнакових цілих з накопиченням у UINT32.
+   Product of four pairs of 8-bit unsigned integers with accumulation in UINT32.
 6. **`v_dot8_i32_i4` / `v_dot8c_i32_i4`**:  
-   Скалярний добуток восьми пар 4-бітних знакових цілих (INT4) з накопиченням у INT32:
+   Dot product of eight pairs of 4-bit signed integers (INT4) with accumulation in INT32:
    $$\text{Dst.i32} = \sum_{i=0}^7 (S0\text{.i4}[i] \times S1\text{.i4}[i]) + S2\text{.i32}$$
 7. **`v_dot8_u32_u4` / `v_dot8c_u32_u4`**:  
-   Добуток восьми пар 4-бітних беззнакових цілих (UINT4) з накопиченням у UINT32.
+   Product of eight pairs of 4-bit unsigned integers (UINT4) with accumulation in UINT32.
 
-* **[У документі зазначено відсутність]**: Інструкції **`v_dot2_f32_bf16` / `v_dot2_bf16_bf16` у RDNA 2 ВІДСУТНІ** (підтримку bfloat16 додано лише в CDNA та RDNA 3).
+* **[The document states absence]**: The **`v_dot2_f32_bf16` / `v_dot2_bf16_bf16` instructions are ABSENT in RDNA 2** (bfloat16 support was added only in CDNA and RDNA 3).
 
-### 5.2. Форми кодування: VOP2 «c» проти VOP3 / VOP3P
-* **[З документа: Розділ 6.4 / Розділ 12.3]**:
-  * **Форма VOP2 («c»-варіанти, наприклад `v_dot4c_i32_i8`):**
-    * Компактний 32-бітний формат кодування.
-    * Має лише два явних операнди джерела: `v_dot4c_i32_i8 vdst, src0, src1`.
-    * Операнд-акумулятор жорстко суміщений з регістром призначення: $\text{VDST} = \text{Src0} \cdot \text{Src1} + \text{VDST}$.
-  * **Форма VOP3 / VOP3P (наприклад `v_dot4_i32_i8`):**
-    * 64-бітний формат кодування.
-    * Дозволяє задати три повністю незалежні операнди: `v_dot4_i32_i8 vdst, src0, src1, src2`, де $\text{VDST} = \text{Src0} \cdot \text{Src1} + \text{Src2}$.
+### 5.2. Encoding forms: VOP2 "c" against VOP3 / VOP3P
+* **[From the document: Section 6.4 / Section 12.3]**:
+  * **VOP2 form ("c" variants, for example `v_dot4c_i32_i8`):**
+    * Compact 32-bit encoding format.
+    * Has only two explicit source operands: `v_dot4c_i32_i8 vdst, src0, src1`.
+    * The accumulator operand is rigidly combined with the destination register: $\text{VDST} = \text{Src0} \cdot \text{Src1} + \text{VDST}$.
+  * **VOP3 / VOP3P form (for example `v_dot4_i32_i8`):**
+    * 64-bit encoding format.
+    * Allows three fully independent operands to be given: `v_dot4_i32_i8 vdst, src0, src1, src2`, where $\text{VDST} = \text{Src0} \cdot \text{Src1} + \text{Src2}$.
 
-### 5.3. Пропускна здатність (Throughput)
-* **[З документа: Розділ 2.3 / Розділ 6.1]**:
-  * Інструкції родини `v_dot` виконуються векторним АЛП з темпом **1 інструкція за такт на SIMD32 (full-rate VALU)**.
-  * **Для `v_dot4_i32_i8`:**
-    * 1 такт = 4 множення + 4 додавання = 8 цілочисельних операцій на смугу за такт.
-    * На 32 смуги одного SIMD32 = **256 INT8 Ops / такт**.
-    * Для 60 CU (120 блоків SIMD32) карти RX 6800 при частоті 2,105 ГГц:
-      $$120 \times 256 \times 2{,}105\text{ ГГц} \approx \mathbf{64{,}66\text{ TOPS (базова)}}\quad \text{до}\quad \mathbf{98{,}3\text{ TOPS (при Boost 2{,}25–2{,}4 ГГц)}}.$$
-  * **Для `v_dot8_i32_i4`:**
-    * 16 операцій на смугу = **512 INT4 Ops / такт на SIMD32** (до 196,6 TOPS).
-  * **Для `v_dot2_f32_f16`:**
-    * 4 операції (2 FMA) на смугу = **128 FP16/FP32 Ops / такт на SIMD32** (пік ~32–49 TFLOPS).
+### 5.3. Throughput
+* **[From the document: Section 2.3 / Section 6.1]**:
+  * Instructions of the `v_dot` family are executed by the vector ALU at a rate of **1 instruction per cycle per SIMD32 (full-rate VALU)**.
+  * **For `v_dot4_i32_i8`:**
+    * 1 cycle = 4 multiplications + 4 additions = 8 integer operations per lane per cycle.
+    * For 32 lanes of one SIMD32 = **256 INT8 Ops / cycle**.
+    * For 60 CU (120 SIMD32 units) of the RX 6800 card at a clock of 2.105 GHz:
+      $$120 \times 256 \times 2{,}105\text{ GHz} \approx \mathbf{64{,}66\text{ TOPS (base)}}\quad \text{to}\quad \mathbf{98{,}3\text{ TOPS (at Boost 2{,}25–2{,}4 GHz)}}.$$
+  * **For `v_dot8_i32_i4`:**
+    * 16 operations per lane = **512 INT4 Ops / cycle per SIMD32** (up to 196.6 TOPS).
+  * **For `v_dot2_f32_f16`:**
+    * 4 operations (2 FMA) per lane = **128 FP16/FP32 Ops / cycle per SIMD32** (peak ~32–49 TFLOPS).
 
-### 5.4. Обмеження на операнди, модифікатор CLAMP та накопичувач
-* **[З документа: Розділ 6.2 «Operand Restrictions»]**:
-  * **Модифікатор CLAMP:** Підтримується у форматі VOP3. Для дійсних чисел обмежує результат діапазоном $[0.0, 1.0]$; для цілих чисел обмежує переповнення межами діапазону типу даних (saturate).
-  * **Правило шини констант (Constant Bus Restriction):** Інструкція VALU може зчитувати не більше **одного скалярного операнда** (SGPR або 32-бітної літеральної константи) за такт. Решта операндів мають бути VGPR або вбудованими інлайн-константами (Inline Constants: 0, 1, -1, 0.5 тощо).
+### 5.4. Operand restrictions, the CLAMP modifier and the accumulator
+* **[From the document: Section 6.2 "Operand Restrictions"]**:
+  * **CLAMP modifier:** Supported in the VOP3 format. For real numbers it limits the result to the range $[0.0, 1.0]$; for integers it limits overflow to the bounds of the data type range (saturate).
+  * **Constant Bus Restriction:** A VALU instruction can read no more than **one scalar operand** (SGPR or a 32-bit literal constant) per cycle. The remaining operands must be VGPRs or built-in inline constants (Inline Constants: 0, 1, -1, 0.5, etc.).
 
 ---
 
-## 6. Кеш-ієрархія та правила доступу до пам'яті
+## 6. Cache hierarchy and memory access rules
 
-### 6.1. Рівні кешів у RDNA 2 (Navi 21 / RX 6800)
-* **[З документа: Розділ 2.1 / Розділ 8 «Vector Memory»]** та **[Мікроархітектурне уточнення]**:
+### 6.1. Cache levels in RDNA 2 (Navi 21 / RX 6800)
+* **[From the document: Section 2.1 / Section 8 "Vector Memory"]** and **[Microarchitectural clarification]**:
   * **L0 Vector Cache (TCP — Texture/Vector Cache L0):**
-    * **16 КіБ на кожен WGP** (спільний для 4 SIMD32 у складі WGP).
-    * Розмір кеш-рядка: **128 байтів**. Призначений для наднизької затримки векторних завантажень.
+    * **16 KiB per WGP** (shared by the 4 SIMD32 within the WGP).
+    * Cache line size: **128 bytes**. Intended for ultra-low latency of vector loads.
   * **L0 Scalar Cache (SQC / KCache):**
-    * **16 КіБ на кожен WGP** для скалярних даних SGPR та коду інструкцій.
+    * **16 KiB per WGP** for scalar SGPR data and instruction code.
   * **L1 Cache (GL1 — Shader Array L1 Cache):**
-    * **128 КіБ на кожен Shader Array** (об'єднує групу WGP). Служить для агрегації запитів і між-WGP когерентності перед виходом на глобальний рівень.
+    * **128 KiB per Shader Array** (unites a group of WGPs). Serves to aggregate requests and for inter-WGP coherence before going out to the global level.
   * **L2 Cache (GL2):**
-    * **4 МіБ загального обсягу** на весь кристал Navi 21, розділений по контролерах пам'яті.
+    * **4 MiB total size** for the whole Navi 21 die, split across the memory controllers.
   * **Infinity Cache (MALL — Memory Attached Last Level Cache):**
-    * **128 МіБ накристального SRAM-кешу надвисокої пропускної здатності** (понад 1,2 ТБ/с), розміщеного між L2 та 256-бітною шиною GDDR6.
-    * *[З документа ISA]*: Infinity Cache функціонує прозоро для ISA-інструкцій (апаратно кешує адреси глобальної пам'яті) і не має власних окремих команд в асемблері. Керування когерентністю на рівні інструкцій здійснюється бітами модифікаторів пам'яті:
-      * `GLC` (Globally Coherent) — оминає/інвалідує кеш L0.
-      * `DLC` (Device Level Coherent) — забезпечує когерентність на рівні L1/L0.
-      * `SLC` (System Level Coherent) — оминає L2/Infinity Cache для потокових даних.
+    * **128 MiB of on-die SRAM cache of ultra-high bandwidth** (over 1.2 TB/s), located between L2 and the 256-bit GDDR6 bus.
+    * *[From the ISA document]*: Infinity Cache operates transparently for ISA instructions (it caches global memory addresses in hardware) and has no separate commands of its own in the assembler. Coherence control at the instruction level is performed by memory modifier bits:
+      * `GLC` (Globally Coherent) — bypasses/invalidates the L0 cache.
+      * `DLC` (Device Level Coherent) — provides coherence at the L1/L0 level.
+      * `SLC` (System Level Coherent) — bypasses L2/Infinity Cache for streaming data.
 
-### 6.2. Векторні завантаження та об'єднання запитів (Coalescing)
-* **[З документа: Розділ 8.1–8.3]**:
-  * Апаратура автоматично об'єднує (coalesces) пам'ятні звернення 32 смуг хвилі у мінімальну кількість 128-байтових транзакцій.
-  * **Ширина інструкцій завантаження:**
-    * `buffer_load_dword` (4 байти на смугу): 32 смуги = 128 байтів $\to$ **рівно 1 кеш-рядок L0 (100% ефективність)**.
-    * `buffer_load_dwordx2` (8 байтів на смугу): 32 смуги = 256 байтів $\to$ **2 кеш-рядки L0**.
-    * `buffer_load_dwordx4` (16 байтів на смугу): 32 смуги = 512 байтів $\to$ **4 кеш-рядки L0**.
-  * Невирівняні або розрізнені (strided) звернення розпадаються на численні 128-байтові транзакції, що призводить до падіння ефективної пропускної здатності шини.
+### 6.2. Vector loads and request coalescing (Coalescing)
+* **[From the document: Section 8.1–8.3]**:
+  * The hardware automatically coalesces the memory accesses of the 32 lanes of a wave into the minimum number of 128-byte transactions.
+  * **Width of load instructions:**
+    * `buffer_load_dword` (4 bytes per lane): 32 lanes = 128 bytes $\to$ **exactly 1 L0 cache line (100% efficiency)**.
+    * `buffer_load_dwordx2` (8 bytes per lane): 32 lanes = 256 bytes $\to$ **2 L0 cache lines**.
+    * `buffer_load_dwordx4` (16 bytes per lane): 32 lanes = 512 bytes $\to$ **4 L0 cache lines**.
+  * Unaligned or scattered (strided) accesses break up into numerous 128-byte transactions, which leads to a drop in the effective bus bandwidth.
 
 ---
 
-## 7. Додаткові механізми ISA, критичні для швидкості GEMM
+## 7. Additional ISA mechanisms critical for GEMM speed
 
-### 7.1. Векторні паралельні примітиви (DPP — Data-Parallel Primitives: DPP8 та DPP16)
-* **[З документа: Розділ 6.5 «Data-Parallel Primitives» / Розділ 12.3]**:
-  * **Що це:** Спеціальний режим модифікатора для інструкцій VALU, який дозволяє АЛП зчитувати дані з сусідніх смуг хвилі безпосередньо через вхідний комутатор АЛП.
-  * **Затримка:** **0 додаткових тактів (Zero Latency Overhead)**. Перестановка відбувається «на льоту» під час виконання самої математичної операції.
-  * **DPP8:** Дозволяє довільну перестановку (arbitrary shuffle) елементів усередині кожної вісімки смуг (смуги 0–7, 8–15, 16–23, 24–31) за допомогою 8 селекторів по 3 біти.
-  * **DPP16:** Підтримує циклічні зсуви (`row_ror`, `row_rol`), лінійні зсуви (`row_shr`, `row_shl`), дзеркальне відображення (`row_mirror`) та поширення половини рядка (`row_half_slm`).
-  * **[Висновок для GEMM]**: Дозволяє обмінюватися вагами чи активаціями між смугами хвилі під час обчислення редукцій без збереження та повторного читання з LDS!
+### 7.1. Vector parallel primitives (DPP — Data-Parallel Primitives: DPP8 and DPP16)
+* **[From the document: Section 6.5 "Data-Parallel Primitives" / Section 12.3]**:
+  * **What it is:** A special modifier mode for VALU instructions that allows the ALU to read data from neighboring lanes of a wave directly through the ALU input crossbar.
+  * **Latency:** **0 extra cycles (Zero Latency Overhead)**. The permutation happens "on the fly" during execution of the math operation itself.
+  * **DPP8:** Allows an arbitrary shuffle of elements within every group of eight lanes (lanes 0–7, 8–15, 16–23, 24–31) using 8 selectors of 3 bits each.
+  * **DPP16:** Supports cyclic shifts (`row_ror`, `row_rol`), linear shifts (`row_shr`, `row_shl`), mirroring (`row_mirror`) and broadcasting half of a row (`row_half_slm`).
+  * **[Conclusion for GEMM]**: Allows exchanging weights or activations between the lanes of a wave during computation of reductions without storing to and rereading from LDS!
 
-### 7.2. Внутрішньохвильові перестановки LDS (`ds_permute_b32` та `ds_bpermute_b32`)
-* **[З документа: Розділ 10.4 / Розділ 12.5]**:
+### 7.2. Intra-wave LDS permutations (`ds_permute_b32` and `ds_bpermute_b32`)
+* **[From the document: Section 10.4 / Section 12.5]**:
   * **`ds_bpermute_b32 vdst, vaddr, vdata` (Backward Permute):**  
-    Кожна смуга $i$ зчитує 32-бітний операнд із смуги з номером, вказаним у $vaddr[i]$.
+    Each lane $i$ reads a 32-bit operand from the lane with the number given in $vaddr[i]$.
   * **`ds_permute_b32 vdst, vaddr, vdata` (Forward Permute):**  
-    Смуга записує своє значення у смугу призначення $vaddr[i]$.
-  * **Особливість:** Інструкція використовує високошвидкісний комутатор LDS, **не виконуючи фізичного запису або читання комірок пам'яті LDS**.
-  * Дозволяє довільну cross-lane маршрутизацію даних у межах усіх 32 смуг за час затримки тракту LDS без витрати пам'яті.
+    A lane writes its value into the destination lane $vaddr[i]$.
+  * **Feature:** The instruction uses the high-speed LDS crossbar **without performing a physical write or read of LDS memory cells**.
+  * Allows arbitrary cross-lane data routing within all 32 lanes in the latency of the LDS path without spending memory.
 
-### 7.3. Пріоритезація хвиль (`s_setprio`)
-* **[З документа: Розділ 4.3 «Wavefront Priority» / Розділ 12.4]**:
-  * Інструкція `s_setprio <level>` встановлює пріоритет планування для поточної хвилі від 0 (найнижчий) до 3 (найвищий).
-  * **[Висновок для GEMM]**: Дозволяє підвищити пріоритет хвиль, які виконують випереджальне завантаження наступного тайла матриці (Prefetch) з глобальної пам'яті в LDS, щоб вони не блокували обчислювальні хвилі.
+### 7.3. Wave prioritization (`s_setprio`)
+* **[From the document: Section 4.3 "Wavefront Priority" / Section 12.4]**:
+  * The `s_setprio <level>` instruction sets the scheduling priority of the current wave from 0 (lowest) to 3 (highest).
+  * **[Conclusion for GEMM]**: Allows raising the priority of waves that perform the advance load of the next matrix tile (Prefetch) from global memory into LDS, so that they do not block the compute waves.
 
-### 7.4. Пряме завантаження з глобальної пам'яті в LDS (`buffer_load_*_lds`)
-* **[З документа: Розділ 8.3 «MUBUF Instructions with LDS=1» / Розділ 12.6]**:
-  * Інструкції буферного читання формату MUBUF підтримують прапорець `LDS = 1` (наприклад, `buffer_load_dword ... lds=1`).
-  * **Механізм роботи:** Дані передаються з глобальної пам'яті / кешу безпосередньо у виділений сегмент LDS через порт запису, оминаючи регістровий файл VGPR!
-  * Базова адреса зміщення в LDS задається через системний регістр **`M0`** (біти `M0[15:0]`).
-  * **[Висновок для GEMM]**:
-    1. Повністю усуває проміжні «транзитні» VGPR для збереження тайлів global $\to$ VGPR $\to$ LDS.
-    2. Усуває інструкції `ds_write`.
-    3. Радикально знижує регістровий тиск (VGPR pressure), дозволяючи утримувати 100% Occupancy (16 хвиль на SIMD).
+### 7.4. Direct loading from global memory into LDS (`buffer_load_*_lds`)
+* **[From the document: Section 8.3 "MUBUF Instructions with LDS=1" / Section 12.6]**:
+  * Buffer read instructions of the MUBUF format support the `LDS = 1` flag (for example, `buffer_load_dword ... lds=1`).
+  * **Mechanism of operation:** Data are transferred from global memory / cache directly into the allocated LDS segment through the write port, bypassing the VGPR register file!
+  * The base offset address in LDS is set through the system register **`M0`** (bits `M0[15:0]`).
+  * **[Conclusion for GEMM]**:
+    1. Fully eliminates the intermediate "transit" VGPRs for keeping tiles global $\to$ VGPR $\to$ LDS.
+    2. Eliminates the `ds_write` instructions.
+    3. Radically lowers register pressure (VGPR pressure), making it possible to keep 100% Occupancy (16 waves per SIMD).
 
-> **Перевірено власноруч 01.09.2026.** Вбудований виклик зветься не
-> `__builtin_amdgcn_raw_buffer_load_lds` (такого немає), а
-> `__builtin_amdgcn_raw_ptr_buffer_load_lds`; дескриптор буфера будується
-> через `__builtin_amdgcn_make_buffer_rsrc`. Під `--offload-arch=gfx1030`
-> компілятор видає саме те, що обіцяє документ:
+> **Verified personally 01.09.2026.** The built-in call is not called
+> `__builtin_amdgcn_raw_buffer_load_lds` (there is no such one) but
+> `__builtin_amdgcn_raw_ptr_buffer_load_lds`; the buffer descriptor is built
+> through `__builtin_amdgcn_make_buffer_rsrc`. Under `--offload-arch=gfx1030`
+> the compiler emits exactly what the document promises:
 > ```
 > s_mov_b32 m0, 0
 > buffer_load_dword v0, s[4:7], 0 offen lds
 > ```
-> Тобто прапорець `LDS=1` на RDNA2 не вилучено, і шлях доступний із HIP без
-> асемблера.
+> That is, the `LDS=1` flag has not been removed on RDNA2, and the path is available from HIP without
+> assembler.
 >
-> ⚠️ Ціна, про яку документ мовчить: відповідність смуг адресам **жорстка** —
-> смуга `i` пише за адресою `M0 + зсув + i·4`. Отже розкладка в LDS мусить
-> бути суцільною, без доповнення рядків, і жодне XOR-перемішування на записі
-> неможливе. Це прямо конфліктує з важелем 1 нижче: доповнення рядків і пряме
-> завантаження — взаємовиключні. Обирати доведеться одне.
+> ⚠️ A price about which the document is silent: the correspondence of lanes to addresses is **rigid** —
+> lane `i` writes at address `M0 + offset + i·4`. So the layout in LDS must
+> be contiguous, without row padding, and no XOR shuffling on write
+> is possible. This directly conflicts with lever 1 below: row padding and direct
+> loading are mutually exclusive. One will have to choose.
 
 ---
 
-## 8. Чому ядро дає лише 29% ККД (29 TOPS із 98,3) та інженерні важелі оптимізації
+## 8. Why the kernel gives only 29% efficiency (29 TOPS of 98.3) and the engineering tuning levers
 
-На основі правил RDNA 2 ISA виділено 5 головних вузьких місць поточного ядра:
+Based on the RDNA 2 ISA rules, 5 main bottlenecks of the current kernel are identified:
 
 ```
                   ┌─────────────────────────────────────────────────────────┐
-                  │                Діагностика 29% ККД                      │
+                  │                Diagnosis of 29% efficiency              │
                   └─────────────────────────────────────────────────────────┘
                                        │
      ┌──────────────────┬──────────────┴───────────────┬──────────────────┐
      ▼                  ▼                              ▼                  ▼
-1. Bank Conflicts  2. Регістровий тиск         3. Розриви конвеєра  4. Недовантаження
-у `ds_read_b128`      (Occupancy < 4 хвиль)       через `s_waitcnt`     хвиль (Wave Slots)
-(серіалізація      (недостатньо хвиль для         (ранній waitcnt     (мало хвиль =
-до 4–8 тактів)     приховання 4-тактного VALU)    блокує SIMD)        простій обчислювачів)
+1. Bank Conflicts  2. Register pressure        3. Pipeline breaks   4. Underloaded
+in `ds_read_b128`     (Occupancy < 4 waves)       due to `s_waitcnt`    waves (Wave Slots)
+(serialization     (too few waves to              (early waitcnt      (few waves =
+up to 4–8 cycles)  hide the 4-cycle VALU)         blocks SIMD)        idle compute units)
 ```
 
-### 📋 Важелі підвищення продуктивності:
+### 📋 Levers for raising performance:
 
-1. **Усунення конфліктів у LDS за допомогою XOR Swizzling / `ds_read2st64`:**
-   * Якщо 32 смуги читають стовпчик матриці з LDS, адреси мають крок (stride), що кратний 32 банкам, провокуючи 32-кратний конфлікт банків (32 фази замість 1).
-   * **Рішення:** Застосувати XOR-перестановку індексів банків: $\text{Bank} = \text{Lane} \oplus (\text{Row} \pmod{32})$ або додати 1 DWORD padding до кожного рядка тайла в LDS (наприклад, тайл 32×33 замість 32×32).
+1. **Eliminating LDS conflicts by means of XOR Swizzling / `ds_read2st64`:**
+   * If 32 lanes read a matrix column from LDS, the addresses have a stride that is a multiple of 32 banks, provoking a 32-fold bank conflict (32 phases instead of 1).
+   * **Solution:** Apply an XOR permutation of bank indices: $\text{Bank} = \text{Lane} \oplus (\text{Row} \pmod{32})$ or add 1 DWORD of padding to every tile row in LDS (for example, a 32×33 tile instead of 32×32).
 
-2. **Заміна `ds_write` на пряме завантаження `buffer_load_dword ... lds`:**
-   * Завантажувати дані матриць $A$ і $B$ напряму в LDS через `M0`. Це звільнить до 32–64 VGPR на хвилю.
+2. **Replacing `ds_write` with direct loading `buffer_load_dword ... lds`:**
+   * Load the data of matrices $A$ and $B$ directly into LDS through `M0`. This will free up to 32–64 VGPRs per wave.
 
-3. **Зниження VGPR до $\le 64$ на хвилю для досягнення Occupancy = 16 хвиль:**
-   * При $\le 64$ VGPR на SIMD працює 16 хвиль, що створює надлишок готових до виконання ниток і на 100% маскує 4-тактні затримки `v_dot4_i32_i8` та 20-тактні читання LDS.
+3. **Lowering VGPRs to $\le 64$ per wave to reach Occupancy = 16 waves:**
+   * With $\le 64$ VGPRs 16 waves run on a SIMD, which creates a surplus of ready-to-execute threads and 100% masks the 4-cycle delays of `v_dot4_i32_i8` and the 20-cycle LDS reads.
 
-4. **Розрив залежності через асинхронний подвійний буфер (Software Pipelining):**
-   * Обчислення поточного тайла $K$ за допомогою `v_dot4c_i32_i8` має перекриватися з читанням тайла $K+1$ у LDS.
-   * `s_waitcnt lgkmcnt(0)` має стояти безпосередньо перед використанням нових даних, а не одразу після `ds_read`.
+4. **Breaking the dependency through an asynchronous double buffer (Software Pipelining):**
+   * Computation of the current tile $K$ by means of `v_dot4c_i32_i8` must overlap with reading tile $K+1$ into LDS.
+   * `s_waitcnt lgkmcnt(0)` must stand immediately before the use of the new data, not right after `ds_read`.
 
-5. **Використання компактної форми `v_dot4c_i32_i8` (VOP2) замість VOP3:**
-   * Зменшує розмір коду удвічі (32 біти замість 64), покращуючи попадання в L0 Instruction Cache (SQC).
+5. **Using the compact form `v_dot4c_i32_i8` (VOP2) instead of VOP3:**
+   * Halves the code size (32 bits instead of 64), improving hits in the L0 Instruction Cache (SQC).
 
 ---
 
-# Перевірене власними замірами (оркестратор, 01.09.2026)
+# Verified by our own measurements (orchestrator, 01.09.2026)
 
-Нижче — лише те, що заміряно на цій машині, а не взято з довідника.
+Below is only what was measured on this machine, not taken from the reference.
 
-## Драбина цілочисельних добутків — підтверджено
+## The ladder of integer dot products — confirmed
 
-Стенд `~/vllm-bench/dot-peak.hip`, самі інструкції в регістрах, вісім
-незалежних накопичувачів, робоча частота 1600 МГц:
+Test script `~/vllm-bench/dot-peak.hip`, the instructions themselves on registers, eight
+independent accumulators, operating clock 1600 MHz:
 
-| інструкція | RX 6800 | RX 6800 XT | відносно fp16 |
+| instruction | RX 6800 | RX 6800 XT | relative to fp16 |
 |---|---:|---:|---:|
-| `v_dot2_f32_f16` | 23,21 ТОпс | 27,73 | ×1,00 |
-| `v_dot4_i32_i8` | 46,46 | 55,50 | ×2,00 |
-| `v_dot8_i32_i4` | 92,58 | 110,58 | ×3,99 |
+| `v_dot2_f32_f16` | 23.21 TOPS | 27.73 | ×1.00 |
+| `v_dot4_i32_i8` | 46.46 | 55.50 | ×2.00 |
+| `v_dot8_i32_i4` | 92.58 | 110.58 | ×3.99 |
 
-Це 94% від піку `смуг × операцій за такт × 1,6 ГГц` на всіх шести замірах.
+This is 94% of the peak `lanes × operations per cycle × 1,6 GHz` on all six measurements.
 
-⚠️ `v_dot8c_i32_i4` (скорочена форма VOP2) на gfx1030 **не існує** —
-перевірено асемблером; є лише VOP3 `v_dot8_i32_i4`. Для int8 форма VOP2
-(`v_dot4c_i32_i8`) є, і саме її обирає компілятор.
+⚠️ `v_dot8c_i32_i4` (the short VOP2 form) **does not exist** on gfx1030 —
+checked with the assembler; there is only VOP3 `v_dot8_i32_i4`. For int8 the VOP2 form
+(`v_dot4c_i32_i8`) exists, and it is the one the compiler chooses.
 
-## Широкі читання LDS не зменшують тактів — підтверджено непрямо
+## Wide LDS reads do not reduce cycles — confirmed indirectly
 
-Звіт стверджує, що `ds_read_b32` займає одну фазу, `b64` — дві, `b128` —
-чотири, тобто кросбар віддає 32 слова за такт незалежно від ширини
-інструкції. Наш замір це підтверджує: заміна восьми `ds_read_b32` на чотири
-`ds_read_b64` (варіант 5) зменшила кількість інструкцій LDS удвічі й **не
-змінила швидкості взагалі** (29,04 проти 29,07 ТОпс).
+The report states that `ds_read_b32` takes one phase, `b64` — two, `b128` —
+four, that is, the crossbar delivers 32 words per cycle regardless of the width of
+the instruction. Our measurement confirms this: replacing eight `ds_read_b32` with four
+`ds_read_b64` (variant 5) halved the number of LDS instructions and **did not
+change the speed at all** (29.04 against 29.07 TOPS).
 
-## Межу ядра створює саме LDS — заміряно прямо
+## The kernel's limit is created precisely by LDS — measured directly
 
-Діагностичне ядро з тією самою арифметикою, але з операндами, взятими до
-циклу (рахує неправильно, це лише замір):
+A diagnostic kernel with the same arithmetic but with operands taken before
+the loop (computes incorrectly, this is only a measurement):
 
 ```
-без звернень до LDS : 63,93 ТОпс
-справжнє ядро       : 29,06 ТОпс
+without LDS accesses: 63,93 TOPS
+the real kernel     : 29,06 TOPS
 ```
 
-Тобто шлях через локальну пам'ять коштує **2,2×**.
+That is, the path through local memory costs **2.2×**.
 
-**Узгоджене пояснення.** LDS належить не окремому SIMD, а парі (WGP), і
-віддає 32 слова за такт. Наше ядро при мікроплитці 4×4 читає 8 слів на
-16 множень, тобто 0,5 слова на множення. Два SIMD у складі WGP разом
-потребують 16 слів на 16 тактів множень — рівно стільки, скільки LDS і
-віддає. Отже LDS завантажено на 100%, і це збігається з заміряним удвічі
-меншим результатом.
+**A consistent explanation.** LDS belongs not to a single SIMD but to a pair (WGP), and
+delivers 32 words per cycle. Our kernel with a 4×4 microtile reads 8 words for
+16 multiplications, that is, 0.5 words per multiplication. Two SIMDs within a WGP together
+need 16 words for 16 cycles of multiplications — exactly as much as LDS
+delivers. So LDS is loaded at 100%, and this agrees with the measured result being
+half as large.
 
-**Звідси важіль тільки один: менше слів LDS на одне множення**, тобто більша
-мікроплитка (8×4 дає 0,33 слова, 8×8 — 0,25). Перешкода теж заміряна: 8×8
-потребує 251 регістра й зайнятості 4 хвилі замість 10.
+**Hence there is only one lever: fewer LDS words per multiplication**, that is, a larger
+microtile (8×4 gives 0.33 words, 8×8 — 0.25). The obstacle is measured too: 8×8
+requires 251 registers and an occupancy of 4 waves instead of 10.

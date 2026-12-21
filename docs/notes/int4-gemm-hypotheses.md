@@ -1,134 +1,134 @@
-# int4-GEMM на gfx1030: перелік гіпотез і їхній стан
+# int4 GEMM on gfx1030: list of hypotheses and their status
 
-Оновлено 01.09.2026. Найкраще ядро — `gemm_i4_v13<128, 64, 8, 4>`,
-**52,1 ТОпс** проти 20,2 у hipBLASLt fp16 (×2,58), 56% від піку 92,58.
-Стенд: `~/vllm-bench/int4-gemm.hip`, правильність кожного варіанта звіряється
-з прямим рахунком (12 випадкових елементів).
+Updated 01.09.2026. The best kernel is `gemm_i4_v13<128, 64, 8, 4>`,
+**52.1 TOPS** against 20.2 for hipBLASLt fp16 (×2.58), 56% of the peak 92.58.
+Measurement script: `~/vllm-bench/int4-gemm.hip`, the correctness of each variant is checked
+against a direct calculation (12 random elements).
 
-## Заміряна розкладка втрат
+## Measured breakdown of losses
 
-| стан ядра | ТОпс | ціна складника |
+| kernel state | TOPS | cost of the component |
 |---|---:|---:|
-| справжнє ядро | 52,14 | — |
-| без арифметики масштабів (Д3) | 53,45 | 2,5% |
-| без читань LDS у циклі (Д4) | 55,82 | 7,1% |
-| ні LDS, ні стягування (Д5) | 57,81 | 10,9% |
-| стеля інструкції `v_dot8_i32_i4` | 92,58 | — |
+| real kernel | 52.14 | — |
+| without scale arithmetic (D3) | 53.45 | 2.5% |
+| without LDS reads in the loop (D4) | 55.82 | 7.1% |
+| neither LDS nor staging (D5) | 57.81 | 10.9% |
+| ceiling of the `v_dot8_i32_i4` instruction | 92.58 | — |
 
-⚠️ Навіть прибравши ВСЕ, лишається розрив у 1,6 раза. Його створює подача
-операндів: на 64 множення потрібно 12 читань, і це не усувається, поки
-мікроплитка 8×4. Число 93,27 із «Д1 розгорнутий без масштабів» НЕ є досяжною
-метою: там компілятор згортає операнди в константи, і лишаються самі
-множення, тобто це той самий `dot-peak`, а не GEMM.
+⚠️ Even with EVERYTHING removed, a gap of 1.6 times remains. It is created by the operand
+supply: 64 multiplications need 12 reads, and this cannot be removed as long as
+the micro-tile is 8×4. The number 93.27 from "D1 unrolled without scales" is NOT an achievable
+target: there the compiler folds the operands into constants, and only the
+multiplications remain, that is, it is the same `dot-peak`, not GEMM.
 
-## Перевірено й закрито
+## Checked and closed
 
-| гіпотеза | вердикт | числа |
+| hypothesis | verdict | numbers |
 |---|---|---|
-| драбина int8 ×2 / int4 ×4 | підтверджено | 23,21 / 46,46 / 92,58 |
-| впираємося у смугу пам'яті | НІ | використано 45% |
-| допоможе більша зайнятість | НЕ З'ЯСОВАНО (замір був хибний) | див. нижче |
-| винен кросбар LDS | НІ | читання коштують 7,1% |
-| винен обсяг глобального трафіку | НІ | вдвічі менший — гірше |
-| масштаби груп із глобальної пам'яті | **ТАК** | 37 -> 50 |
-| розгортання внутрішнього циклу | шкодить | 50,1 -> 46,2 (регістри 136 -> 220) |
-| читання парами (`ds_read_b64`) | **допомагає** | 50,0 -> 52,1 |
-| читання четвірками (`ds_read_b128`) | шкодить | 47,7 |
-| мікроплитка 8×8 | шкодить | 38,8 |
-| мікроплитка 4×8 | шкодить | 50,1 |
-| подвійний буфер + випереджальне читання | **допомагає** | 29,1 -> 31,4 |
-| широкі глобальні читання | **допомагає** | 31,4 -> 35,7 |
-| один бар'єр замість двох | **допомагає** | 35,7 -> 36,6 |
-| дві групи на стягування | **допомагає** | 36,6 -> 37,1 |
-| адресація безпосередніми зсувами | вже так | 2 інкременти на 12 читань |
-| `s_setprio` навколо підкачки | на межі шуму | 52,32 проти 52,02 (+0,6%) |
-| перестановка порядку блоків | шкодить | 50,43 — дані й так у Infinity Cache |
+| ladder int8 ×2 / int4 ×4 | confirmed | 23.21 / 46.46 / 92.58 |
+| we hit the memory bandwidth | NO | 45% used |
+| higher occupancy would help | NOT ESTABLISHED (the measurement was wrong) | see below |
+| the LDS crossbar is to blame | NO | reads cost 7.1% |
+| the amount of global traffic is to blame | NO | half as much — worse |
+| group scales from global memory | **YES** | 37 -> 50 |
+| unrolling the inner loop | harmful | 50.1 -> 46.2 (registers 136 -> 220) |
+| reading in pairs (`ds_read_b64`) | **helps** | 50.0 -> 52.1 |
+| reading in fours (`ds_read_b128`) | harmful | 47.7 |
+| micro-tile 8×8 | harmful | 38.8 |
+| micro-tile 4×8 | harmful | 50.1 |
+| double buffer + read-ahead | **helps** | 29.1 -> 31.4 |
+| wide global reads | **helps** | 31.4 -> 35.7 |
+| one barrier instead of two | **helps** | 35.7 -> 36.6 |
+| two groups per staging | **helps** | 36.6 -> 37.1 |
+| addressing with immediate offsets | already so | 2 increments for 12 reads |
+| `s_setprio` around the staging | at the noise level | 52.32 against 52.02 (+0.6%) |
+| changing the block order | harmful | 50.43 — the data is in the Infinity Cache anyway |
 
-## Не перевірено
+## Not checked
 
-| гіпотеза | чому цікава | вартість перевірки |
+| hypothesis | why interesting | cost of checking |
 |---|---|---|
-| **пряме завантаження в LDS** (`buffer_load ... lds`) | минає регістри, а саме вони обмежують (148 зі 128 для 8 хвиль) | середня; шлях ПІДТВЕРДЖЕНО — див. застереження нижче |
-| **XOR-перемішування** замість доповнення | звільнить 6% LDS, може дозволити більшу плитку | середня |
-| **обмін через DPP** — ПЕРЕЗАМІР | дав нуль за старої межі | НИЗЬКА ЦІННІСТЬ: читання LDS коштують усього 7,1%, тобто це стеля виграшу, а DPP додає векторні інструкції натомість |
-| поведінка на RX 6800 XT | при TP=2 темп задає повільніша карта | низька |
-| вартість квантування активацій | оцінена в ~2%, не міряна | середня |
+| **direct load into LDS** (`buffer_load ... lds`) | bypasses registers, and they are what limits (148 out of 128 for 8 waves) | medium; the path is CONFIRMED — see the caveat below |
+| **XOR swizzling** instead of padding | frees 6% of LDS, may allow a larger tile | medium |
+| **exchange through DPP** — RE-MEASUREMENT | gave zero under the old limit | LOW VALUE: LDS reads cost only 7.1%, that is, this is the ceiling of the gain, and DPP adds vector instructions instead |
+| behaviour on RX 6800 XT | with TP=2 the slower card sets the pace | low |
+| cost of activation quantization | estimated at ~2%, not measured | medium |
 
-## Перевірено 01.09: зайнятість обмежує LDS, а не регістри
+## Checked 01.09: occupancy is limited by LDS, not by registers
 
-Ядро бере **55 296 Б LDS** на блок із 256 ниток. На gfx1030 у режимі CU на
-один CU припадає 65 536 Б — тобто влазить рівно ОДИН блок: 8 хвиль на CU, по
-**2 на SIMD**. Регістрів ядро бере 148, чого вистачило б на 6 хвиль.
+The kernel takes **55 296 B of LDS** per block of 256 threads. On gfx1030 in CU mode
+one CU has 65 536 B — that is, exactly ONE block fits: 8 waves per CU,
+**2 per SIMD**. The kernel takes 148 registers, which would be enough for 6 waves.
 
-Замір атрибутом `amdgpu_waves_per_eu(N,N)` (`~/vllm-bench/occ-sweep.hip`):
+Measurement with the `amdgpu_waves_per_eu(N,N)` attribute (`~/vllm-bench/occ-sweep.hip`):
 
-| просив хвиль | VGPR | ТОпс |
+| waves requested | VGPR | TOPS |
 |---:|---:|---:|
-| 1 | 148 | 52,04 |
-| 2 | 148 | 51,95 |
-| 3 | 148 | 51,58 |
-| 4 | 148 | 52,03 |
-| 6 | 148 | 52,03 |
-| 8 | 148 | 32,30 |
+| 1 | 148 | 52.04 |
+| 2 | 148 | 51.95 |
+| 3 | 148 | 51.58 |
+| 4 | 148 | 52.03 |
+| 6 | 148 | 52.03 |
+| 8 | 148 | 32.30 |
 
-Ані регістри, ані час не змінюються від 1 до 6 — саме тому, що справжня межа
-інша, і прохання її не зачіпає. Отже старий висновок «більша зайнятість не
-допомагає» НЕ доведений: зайнятість ніколи й не змінювалася. Питання лишається
-відкритим, і перевірити його можна тільки різанням LDS.
+Neither the registers nor the time change from 1 to 6 — precisely because the real limit
+is different, and the request does not touch it. So the old conclusion "higher occupancy
+does not help" is NOT proven: the occupancy never changed. The question remains
+open, and it can be checked only by cutting LDS.
 
-⚠️ Числа 52,04 здобуто каркасом, у якому перевірка правильності була ХИБНОЮ:
-еталон брав беззнакові півбайти, а прототип `v13` рахує знакові. Час це не
-псує (той самий машинний код, і збігається з 52,14 основного стенда), але
-сам приклад — черговий випадок правила «спершу перевірити прилад».
+⚠️ The numbers 52.04 were obtained with a harness in which the correctness check was WRONG:
+the reference took unsigned half-bytes, while the prototype `v13` computes signed ones. This does not
+spoil the timing (the same machine code, and it agrees with the 52.14 of the main measurement script), but
+the example itself is one more case of the rule "check the instrument first".
 
-Готові варіанти зі зменшеним LDS (обсяг обчислено, збірка проходить):
+Ready variants with reduced LDS (size computed, build passes):
 
-| варіант | LDS на блок | блоків на CU |
+| variant | LDS per block | blocks per CU |
 |---|---:|---:|
-| теперішній | 55 296 Б | 1 |
-| `gemm_lds_nopad` (без доповнення) | 52 224 Б | 1 |
-| `gemm_lds_a` (одинарний sA) | 36 864 Б | 1 |
-| `gemm_lds_single` (одинарні обидва) | **27 648 Б** | **2** |
+| current | 55 296 B | 1 |
+| `gemm_lds_nopad` (without padding) | 52 224 B | 1 |
+| `gemm_lds_a` (single sA) | 36 864 B | 1 |
+| `gemm_lds_single` (both single) | **27 648 B** | **2** |
 
-Тобто до двох блоків на CU доходить лише повна відмова від подвійної
-буферизації. А вона колись давала +8% — але то було на межі 37 ТОпс.
+That is, only a complete abandonment of double buffering gets to two blocks per CU.
+And it once gave +8% — but that was at the 37 TOPS limit.
 
-## Перевірено 01.09: `buffer_load ... lds` існує, але має жорстку розкладку
+## Checked 01.09: `buffer_load ... lds` exists but has a rigid layout
 
-Вбудований виклик `__builtin_amdgcn_raw_ptr_buffer_load_lds` компілюється під
-gfx1030 і дає рівно те, що обіцяє документ ISA:
+The builtin `__builtin_amdgcn_raw_ptr_buffer_load_lds` compiles for
+gfx1030 and gives exactly what the ISA document promises:
 
 ```
 s_mov_b32 m0, 0
 buffer_load_dword v0, s[4:7], 0 offen lds
 ```
 
-⚠️ Але відповідність смуг адресам **жорстка**: смуга `i` пише за адресою
-`M0 + зсув + i·4`. Отже:
+⚠️ But the mapping of lanes to addresses is **rigid**: lane `i` writes to address
+`M0 + offset + i·4`. Therefore:
 
-* розкладка в LDS мусить бути суцільною — **доповнення рядків неможливе**;
-* XOR-перемішування на записі теж неможливе.
+* the layout in LDS must be contiguous — **row padding is impossible**;
+* XOR swizzling on write is also impossible.
 
-А саме доповнення рядків свого часу дало найбільший поодинокий стрибок
-(9,63 -> 23,13 ТОпс). Тобто пряме завантаження й доповнення — взаємовиключні,
-і виграш від звільнення регістрів довелося б платити конфліктами банків.
-Обійти можна лише підбором форми плитки так, щоб суцільна розкладка сама не
-давала конфліктів (наприклад, коли рядок плитки кратний не 32 словам).
+And it was row padding that once gave the largest single jump
+(9.63 -> 23.13 TOPS). That is, direct load and padding are mutually exclusive,
+and the gain from freeing registers would have to be paid for with bank conflicts.
+This can be bypassed only by choosing a tile shape such that the contiguous layout itself
+causes no conflicts (for example, when the tile row is not a multiple of 32 words).
 
-Крім того, замір Д4/Д5 обмежує сам приз: стягування (глобальна пам'ять ->
-регістри -> `ds_write`), яке пряме завантаження усуває цілком, коштує
-55,82 -> 57,81, тобто **3,6%**. Решта виправдання — звільнені регістри й через
-них зайнятість, а це припущення, здобуте на СТАРІЙ межі 37 ТОпс. Тому спершу
-переміряти зайнятість (`~/vllm-bench/occ-sweep.hip`), і лише якщо вона справді
-керує швидкістю — братися за пряме завантаження.
+Besides, the D4/D5 measurement bounds the prize itself: staging (global memory ->
+registers -> `ds_write`), which direct load removes completely, costs
+55.82 -> 57.81, that is, **3.6%**. The rest of the justification is freed registers and through
+them occupancy, and that is an assumption obtained under the OLD 37 TOPS limit. So first
+re-measure occupancy (`~/vllm-bench/occ-sweep.hip`), and only if it really
+drives the speed — take up direct load.
 
-## Наступні кроки
+## Next steps
 
-1. **Інтеграція у vLLM** і наскрізний замір — головна мета.
-2. Головний невикористаний важіль у самому ядрі — **пряме завантаження в LDS**:
-   воно звільняє регістри, а саме вони не пускають нас на мікроплитку 8×8
-   (38,8 ТОпс через тиск регістрів проти 52,1 на 8×4). Це єдиний шлях
-   зменшити 12 читань на 64 множення, тобто єдиний шлях за 60 ТОпс.
-3. XOR-перемішування — та сама мета іншим боком: звільнити 6% LDS.
-4. Варіант A8 тим самим каркасом.
-5. Перплексія на 9B після інтеграції.
+1. **Integration into vLLM** and an end-to-end measurement — the main goal.
+2. The main unused lever in the kernel itself is **direct load into LDS**:
+   it frees registers, and they are what keeps us from the 8×8 micro-tile
+   (38.8 TOPS because of register pressure against 52.1 on 8×4). This is the only way
+   to reduce 12 reads per 64 multiplications, that is, the only way past 60 TOPS.
+3. XOR swizzling is the same goal from another side: freeing 6% of LDS.
+4. The A8 variant with the same harness.
+5. Perplexity on 9B after integration.

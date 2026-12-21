@@ -1,186 +1,186 @@
-# PP=3 на трьох картах: 125 000 токенів, 1-2-4 потоки, тепло й місткість
+# PP=3 on three cards: 125 000 tokens, 1-2-4 streams, heat and capacity
 
-**На яке питання відповідає.** Скільки дає конвеєрний паралелізм на трьох
-картах (27B-AWQ) на промптах по 125 000 токенів за різної кількості
-потоків, як це позначається на температурах і вентиляторах, і який
-найбільший контекст вміщається.
+**What question it answers.** How much pipeline parallelism gives on three
+cards (27B-AWQ) on prompts of 125 000 tokens with different numbers of
+streams, how this affects temperatures and fans, and what the
+largest context that fits is.
 
-**Що з нього випливає.**
+**What follows from it.**
 
-* Сумарний префіл насичується на **≈410 ток/с** уже з двома потоками
-  (1 потік — 356,6; 2 — 413,3; 4 — 402,4). Для порівняння, TP=2 на двох
-  картах, один запит 125 000 — ≈277 ток/с.
-* Сумарний декод: **10,5 → 21,1 → 22,8 ток/с**. Масштабується з 1 на 2 і
-  майже не росте з 2 на 4.
-* Вузьке місце — третя стадія (`0b`, PCIe 2.0 x1): у префілі вона
-  завантажена на 95 % проти 82 % і 69 % у двох інших. Поділ шарів
-  типовий, `[21,22,21]`, до того ж на третій стадії ще й `lm_head`.
-* Місткість: **323 блоки по 3040 токенів при `UTIL=0.97`** (TP=2 — 229):
-  3 запити по 262 144 або 6 по 125 000 одночасно, до 963 680 токенів кешу
-  на один запит (модель розрахована на 262 144). Але при `UTIL=0.97` чотири
-  одночасні префіли валять третю стадію з OOM, робоче значення —
-  `UTIL=0.93`: **284 блоки**, 3 × 262 144 або 5 × 125 000.
-* Тепло: найгарячіший кристал — `0b`, **91 °C** (середнє в усталеному
-  префілі 84 °C), паніка сторожа — 93 °C. Вентилятори карт до 2600-3200
-  об/хв, корпусні — з ~820-1200 у простої до 1760.
+* Aggregate prefill saturates at **≈410 tokens/s** already with two streams
+  (1 stream — 356.6; 2 — 413.3; 4 — 402.4). For comparison, TP=2 on two
+  cards, one request of 125 000 — ≈277 tokens/s.
+* Aggregate decode: **10.5 → 21.1 → 22.8 tokens/s**. It scales from 1 to 2 and
+  hardly grows from 2 to 4.
+* The bottleneck is the third stage (`0b`, PCIe 2.0 x1): in prefill it is
+  loaded at 95 % against 82 % and 69 % on the other two. The layer split is
+  the default, `[21,22,21]`, and on the third stage there is also `lm_head`.
+* Capacity: **323 blocks of 3040 tokens at `UTIL=0.97`** (TP=2 — 229):
+  3 requests of 262 144 or 6 of 125 000 at once, up to 963 680 cache tokens
+  for one request (the model is designed for 262 144). But at `UTIL=0.97` four
+  simultaneous prefills bring down the third stage with OOM, the working value is
+  `UTIL=0.93`: **284 blocks**, 3 × 262 144 or 5 × 125 000.
+* Heat: the hottest die is `0b`, **91 °C** (average in steady
+  prefill 84 °C), the watchdog panic is 93 °C. Card fans go up to 2600-3200
+  rpm, case fans from ~820-1200 at idle to 1760.
 
-**Чинність.** Чинний на 23.09.2026 для цієї розкладки карт (третя карта
-в порту чипсета). Після перенесення третьої карти в кореневий порт процесора
-переміряти: зміниться і обмін стадій, і, можливо, вузьке місце.
+**Validity.** Current as of 23.09.2026 for this card layout (the third card
+in the chipset slot). After moving the third card into a processor root port
+re-measure: both the stage exchange and, possibly, the bottleneck will change.
 
-## Умови
+## Conditions
 
-* Ваги `Qwen3.8-27B-AWQ`, PP=3 TP=1, `HIP_VISIBLE_DEVICES=0,1,2`. Стадії:
-  1 — `04:00.0` RX 6800 з екраном; 2 — `07:00.0` RX 6800 XT;
-  3 — `0b:00.0` RX 6800 на PCIe 2.0 x1 через чипсет.
-* **Передача між стадіями через ОЗП і gloo** (`VLLM_PP_HOST_TRANSFER=1`,
-  форк): RCCL на третій карті ядер не запускає — немає атомарних операцій
-  PCIe (`known-defects.md`, розділ про третю карту). Копії синхронні.
-* Бойові змінні, крім несумісних: KV `int4_per_token_head`, W4A8 256 з
-  плиткою 8, голова int8, UVA вбудовування, порція 8192, поріг довгого
-  префілу 2048, підлога `min_p` 0,05. Вимкнено: вивантаження KV, зір,
-  парсери, REASONEND. `--no-async-scheduling`, мікропакети конвеєра
-  (типово ввімкнені), `CTX=262144`, `MAXSEQ=8`, відповідь 256 токенів.
-* Промпти з різним зерном — кеш префіксів не допомагає.
-* 1 і 2 потоки — `UTIL=0.97` (323 блоки), 4 потоки — `UTIL=0.93`
-  (284 блоки; на `0.97` падіння, див. нижче). На швидкість `UTIL` не
-  впливає (`project notes`).
-* Стенд — `tests/tools/pp3-sweep.sh` (один підйом на кілька точок, межа
-  60 хв), журнал датчиків — `tests/tools/thermal-log.sh` (крок 2 с),
-  зведення — `tests/tools/thermal-summary.py`.
-* ⚠️ Відома вада A4 (`known-defects.md`): при TP=1 дроблення W4A16 на
-  `down_proj` (K=17408) іде по запуску на токен — декод може бути
-  занижений саме через TP=1, а не через конвеєр.
+* Weights `Qwen3.8-27B-AWQ`, PP=3 TP=1, `HIP_VISIBLE_DEVICES=0,1,2`. Stages:
+  1 — `04:00.0` RX 6800 with the display; 2 — `07:00.0` RX 6800 XT;
+  3 — `0b:00.0` RX 6800 on PCIe 2.0 x1 through the chipset.
+* **Transfer between stages through RAM and gloo** (`VLLM_PP_HOST_TRANSFER=1`,
+  fork): RCCL does not launch kernels on the third card — there are no PCIe
+  atomic operations (`known-defects.md`, section on the third card). The copies are synchronous.
+* Production variables, except incompatible ones: KV `int4_per_token_head`, W4A8 256 with
+  tile 8, int8 head, UVA for embeddings, chunk 8192, long prefill
+  threshold 2048, `min_p` floor 0.05. Disabled: KV offload, vision,
+  parsers, REASONEND. `--no-async-scheduling`, pipeline micro-batches
+  (enabled by default), `CTX=262144`, `MAXSEQ=8`, answer 256 tokens.
+* Prompts with different seeds — the prefix cache does not help.
+* 1 and 2 streams — `UTIL=0.97` (323 blocks), 4 streams — `UTIL=0.93`
+  (284 blocks; at `0.97` it crashes, see below). `UTIL` does not affect
+  speed (`project notes`).
+* The measurement script is `tests/tools/pp3-sweep.sh` (one bring-up for several points, limit
+  60 min), the sensor log is `tests/tools/thermal-log.sh` (step 2 s),
+  the summary is `tests/tools/thermal-summary.py`.
+* ⚠️ Known defect A4 (`known-defects.md`): with TP=1 the W4A16 splitting on
+  `down_proj` (K=17408) goes at one launch per token — decode may be
+  understated precisely because of TP=1, not because of the pipeline.
 
-## Швидкість
+## Speed
 
-Сумарний префіл — сума токенів промптів / час до ОСТАННЬОГО першого токена.
-Сумарний декод — у вікні, де генерують усі потоки (`kv-concurrency.py`).
+Aggregate prefill — the sum of prompt tokens / time to the LAST first token.
+Aggregate decode — in the window where all streams generate (`kv-concurrency.py`).
 
-| потоків | префіл на потік, ток/с | **сумарний префіл, ток/с** | останній перший токен, с | декод на потік, ток/с | **сумарний декод, ток/с** | пік блоків | витіснень |
+| streams | prefill per stream, tokens/s | **aggregate prefill, tokens/s** | last first token, s | decode per stream, tokens/s | **aggregate decode, tokens/s** | peak blocks | preemptions |
 |---:|---|---:|---:|---|---:|---:|---:|
-| 1 | 356,6 | **356,6** | 351 | 10,47 | **10,5** | 51 | 0 |
-| 2 | 211,7; 206,7 | **413,3** | 605 | 6,6; 10,5 | **21,1** | 101 | 0 |
-| 4 | 104,5; 100,6 × 3 | **402,4** | 1243 | 3,0; 6,6 × 3 | **22,8** | 201 | 0 |
+| 1 | 356.6 | **356.6** | 351 | 10.47 | **10.5** | 51 | 0 |
+| 2 | 211.7; 206.7 | **413.3** | 605 | 6.6; 10.5 | **21.1** | 101 | 0 |
+| 4 | 104.5; 100.6 × 3 | **402.4** | 1243 | 3.0; 6.6 × 3 | **22.8** | 201 | 0 |
 
-Записи — `work/dani/kv-concurrency.jsonl`, етап `pp3-27b-3karty`,
-19:10, 19:22 і 19:54 23.09.2026. Усі відповіді повні (125 000 токенів
-промпта, 256 виводу).
+The records are in `work/dani/kv-concurrency.jsonl`, stage `pp3-27b-3karty`,
+19:10, 19:22 and 19:54 23.09.2026. All answers are complete (125 000 prompt
+tokens, 256 of output).
 
-**Для порівняння (не ті самі умови):** TP=2 на двох картах, 27B-AWQ,
-один запит 125 000 з порогом 2048 — 451 с, тобто ≈277 ток/с
-(`2026-09-23-long-prefill-threshold-27b.md`). Декод TP=2 на короткому
-контексті 32-34 ток/с (`perf-numbers.md`); заміру декоду TP=2 на
-125 000 у записах немає.
+**For comparison (not the same conditions):** TP=2 on two cards, 27B-AWQ,
+one request of 125 000 with threshold 2048 — 451 s, that is, ≈277 tokens/s
+(`2026-09-23-long-prefill-threshold-27b.md`). TP=2 decode at a short
+context is 32-34 tokens/s (`perf-numbers.md`); there is no TP=2 decode measurement at
+125 000 in the records.
 
-**Що видно.**
+**What is visible.**
 
-* Три карти конвеєром дають на одному довгому промпті +29 % префілу проти
-  двох тензорним, а з двома й більше потоками — +45-49 %.
-* Декод конвеєра на одному потоці втричі повільніший за TP=2 на короткому
-  контексті: кожен токен проходить три стадії послідовно, кожен перехід —
-  дві синхронні копії через ОЗП. Додатковий потік майже подвоює суму
-  (стадії перекриваються), а далі стеля ≈22-23 ток/с.
-* У префілі третя стадія працює на 95 %, перша — на 82 %, друга (XT,
-  найшвидша карта) — на 69 %. Варто спробувати `VLLM_PP_LAYER_PARTITION`
-  з меншою кількістю шарів на третій стадії й більшою — на XT (не
-  заміряно).
+* Three cards in a pipeline give on one long prompt +29 % prefill against
+  two with tensor parallelism, and with two or more streams — +45-49 %.
+* Pipeline decode on one stream is three times slower than TP=2 at a short
+  context: each token passes three stages sequentially, each transition
+  is two synchronous copies through RAM. An additional stream almost doubles the sum
+  (the stages overlap), and beyond that the ceiling is ≈22-23 tokens/s.
+* In prefill the third stage works at 95 %, the first at 82 %, the second (XT,
+  the fastest card) at 69 %. It is worth trying `VLLM_PP_LAYER_PARTITION`
+  with fewer layers on the third stage and more on the XT (not
+  measured).
 
-## Місткість і найбільший контекст
+## Capacity and the largest context
 
-Блок уваги — 3040 токенів; запит потребує `ceil(L / 3040) + 6` блоків
-(6 — стан GDN). Число блоків — `num_gpu_blocks` із журналу старту
-(`logs/pp3-2026-09-23.env`, журнал сервера).
+An attention block is 3040 tokens; a request needs `ceil(L / 3040) + 6` blocks
+(6 is the GDN state). The number of blocks is `num_gpu_blocks` from the startup log
+(`logs/pp3-2026-09-23.env`, server log).
 
-| конфігурація | блоків | 125 000 (48 блоків) | 262 144 (93 блоки) | кешу на один запит |
+| configuration | blocks | 125 000 (48 blocks) | 262 144 (93 blocks) | cache for one request |
 |---|---:|---:|---:|---:|
-| TP=2, 2 карти, `UTIL=0.97` | 229 | 4 | 2 | 677 920 |
-| PP=3, 3 карти, `UTIL=0.97` (холодна компіляція) | 323 | 6 | 3 | 963 680 |
-| **PP=3, 3 карти, `UTIL=0.93`** (тепла компіляція) | **284** | **5** | **3** | 845 120 |
+| TP=2, 2 cards, `UTIL=0.97` | 229 | 4 | 2 | 677 920 |
+| PP=3, 3 cards, `UTIL=0.97` (cold compilation) | 323 | 6 | 3 | 963 680 |
+| **PP=3, 3 cards, `UTIL=0.93`** (warm compilation) | **284** | **5** | **3** | 845 120 |
 
-* Модель сама розрахована на 262 144 (`max_position_embeddings`); довший
-  контекст — лише з YaRN, тож «найбільший контекст» для одного запиту
-  впирається в модель, а не в пам'ять. Трьома картами виграється кількість
-  одночасних довгих запитів: 3 × 262 144 замість 2.
-* Обмежує кількість блоків перша стадія (карта з екраном): 6,89 ГіБ під
-  KV проти 7,88 на XT при `UTIL=0.97`. Кожна стадія тримає однакову
-  кількість блоків для своїх шарів.
+* The model itself is designed for 262 144 (`max_position_embeddings`); a longer
+  context only with YaRN, so "the largest context" for one request
+  runs into the model, not the memory. Three cards win in the number of
+  simultaneous long requests: 3 × 262 144 instead of 2.
+* The number of blocks is limited by the first stage (the card with the display): 6.89 GiB for
+  KV against 7.88 on the XT at `UTIL=0.97`. Each stage holds the same
+  number of blocks for its layers.
 
-**Падіння при `UTIL=0.97` на чотирьох потоках.** Через 17 с після старту
-четвірки третя стадія дістала `torch.OutOfMemoryError` у `w4a8_apply`
-(474 МіБ; вільно 0; 2,97 ГіБ зарезервовано PyTorch, але розірвано), рушій
-помер. Пам'ять карт росте з кількістю потоків понад профільований пік:
+**Crash at `UTIL=0.97` with four streams.** 17 s after the start of the
+four, the third stage got `torch.OutOfMemoryError` in `w4a8_apply`
+(474 MiB; free 0; 2.97 GiB reserved by PyTorch but fragmented), the engine
+died. Card memory grows with the number of streams beyond the profiled peak:
 
-| потоків | пік `04`, ГБ | пік `07`, ГБ | пік `0b`, ГБ (з 17,16) |
+| streams | peak `04`, GB | peak `07`, GB | peak `0b`, GB (out of 17.16) |
 |---:|---:|---:|---:|
-| 1 (`0.97`) | 14,76 | 14,21 | 16,20 |
-| 2 (`0.97`) | 15,33 | 14,86 | 16,77 |
-| 4 (`0.97`) | 17,00 | 16,71 | 17,14 → OOM |
-| 4 (`0.93`) | 16,16 | 15,75 | 17,00 |
+| 1 (`0.97`) | 14.76 | 14.21 | 16.20 |
+| 2 (`0.97`) | 15.33 | 14.86 | 16.77 |
+| 4 (`0.97`) | 17.00 | 16.71 | 17.14 → OOM |
+| 4 (`0.93`) | 16.16 | 15.75 | 17.00 |
 
-Профілювання міряє один пакет, а конвеєр тримає кілька в польоті. При
-`0.93` запас на `0b` — 0,16 ГБ, тобто п'ять потоків по 125 000 (їх
-вміщає кеш) можуть знову впасти. Не заміряно.
+Profiling measures one batch, while the pipeline keeps several in flight. At
+`0.93` the margin on `0b` is 0.16 GB, that is, five streams of 125 000 (the
+cache holds them) may crash again. Not measured.
 
-## Тепло й вентилятори
+## Heat and fans
 
-Повні таблиці (усі фази, середнє / максимум) —
-`2026-09-23-pp3-three-cards-thermal.md`, сирі дані —
-`logs/thermal-pp3-2026-09-23.csv`, позначки фаз — `.marks` поруч.
-Нижче — усталений префіл (остання третина фази; префіл триває 6-21 хв,
-декод 24-39 с і на тепло майже не впливає).
+Full tables (all phases, average / maximum) are in
+`2026-09-23-pp3-three-cards-thermal.md`, raw data in
+`logs/thermal-pp3-2026-09-23.csv`, phase marks in the `.marks` file next to it.
+Below is steady prefill (the last third of the phase; prefill lasts 6-21 min,
+decode 24-39 s and hardly affects heat).
 
-**Кристал (junction), °C, середнє / максимум:**
+**Die (junction), °C, average / maximum:**
 
-| фаза | `04` RX 6800, екран | `07` RX 6800 XT | `0b` RX 6800, x1 |
+| phase | `04` RX 6800, display | `07` RX 6800 XT | `0b` RX 6800, x1 |
 |---|---:|---:|---:|
-| простій без моделі (18:56) | 55 / 56 | 42 / 42 | 41 / 42 |
-| простій з моделлю (19:01) | 55 / 56 | 46 / 47 | 46 / 47 |
-| 1 потік, префіл | 69 / 77 | 72 / 80 | 75 / 82 |
-| 2 потоки, префіл | 76 / 83 | 78 / 87 | 83 / 89 |
-| 4 потоки, префіл (21 хв) | 78 / 88 | 79 / 89 | **84 / 91** |
-| 3 хв після зупинки | 60 / 63 | 56 / 58 | 58 / 60 |
+| idle without a model (18:56) | 55 / 56 | 42 / 42 | 41 / 42 |
+| idle with a model (19:01) | 55 / 56 | 46 / 47 | 46 / 47 |
+| 1 stream, prefill | 69 / 77 | 72 / 80 | 75 / 82 |
+| 2 streams, prefill | 76 / 83 | 78 / 87 | 83 / 89 |
+| 4 streams, prefill (21 min) | 78 / 88 | 79 / 89 | **84 / 91** |
+| 3 min after stopping | 60 / 63 | 56 / 58 | 58 / 60 |
 
-**Вентилятори карт, об/хв, середнє / максимум:**
+**Card fans, rpm, average / maximum:**
 
-| фаза | `04` | `07` | `0b` |
+| phase | `04` | `07` | `0b` |
 |---|---:|---:|---:|
-| простій з моделлю (19:01) | 79 / 529 | 0 / 0 | 0 / 0 |
-| 1 потік, префіл | 1408 / 1649 | 1891 / 2823 | 1682 / 2132 |
-| 2 потоки, префіл | 1946 / 2522 | 2476 / 3064 | 2261 / 2911 |
-| 4 потоки, префіл | 2070 / 2618 | 2578 / 3214 | 2489 / 2898 |
+| idle with a model (19:01) | 79 / 529 | 0 / 0 | 0 / 0 |
+| 1 stream, prefill | 1408 / 1649 | 1891 / 2823 | 1682 / 2132 |
+| 2 streams, prefill | 1946 / 2522 | 2476 / 3064 | 2261 / 2911 |
+| 4 streams, prefill | 2070 / 2618 | 2578 / 3214 | 2489 / 2898 |
 
-**Потужність у префілі, Вт, середнє / максимум (4 потоки):** `04`
-107 / 134, `07` 128 / 188, `0b` 123 / 141. Частота `0b` у префілі
-тримається 1559-1600 МГц (стеля `SCLK_MAX=1600`), завантаження 95 %.
+**Power in prefill, W, average / maximum (4 streams):** `04`
+107 / 134, `07` 128 / 188, `0b` 123 / 141. The `0b` clock in prefill
+stays at 1559-1600 MHz (ceiling `SCLK_MAX=1600`), load 95 %.
 
-**Система, середнє / максимум:**
+**System, average / maximum:**
 
-| фаза | ЦП 0, °C | ЦП 1, °C | корпусні вентилятори, об/хв | NVMe, °C |
+| phase | CPU 0, °C | CPU 1, °C | case fans, rpm | NVMe, °C |
 |---|---:|---:|---:|---:|
-| простій без моделі (18:44) | 43 / 45 | 40 / 43 | 818-822 / 914 | 43 / 44 |
-| 1 потік, префіл | 56 / 58 | 52 / 56 | 1410-1436 / 1495 | 55 / 56 |
-| 2 потоки, префіл | 63 / 65 | 56 / 59 | 1624-1646 / 1728 | 61 / 62 |
-| 4 потоки, префіл | 63 / 66 | 55 / 61 | 1643-1657 / 1762 | 63 / 64 |
-| 3 хв після зупинки | 52 / 55 | 47 / 50 | 1240-1264 / 1510 | 59 / 62 |
+| idle without a model (18:44) | 43 / 45 | 40 / 43 | 818-822 / 914 | 43 / 44 |
+| 1 stream, prefill | 56 / 58 | 52 / 56 | 1410-1436 / 1495 | 55 / 56 |
+| 2 streams, prefill | 63 / 65 | 56 / 59 | 1624-1646 / 1728 | 61 / 62 |
+| 4 streams, prefill | 63 / 66 | 55 / 61 | 1643-1657 / 1762 | 63 / 64 |
+| 3 min after stopping | 52 / 55 | 47 / 50 | 1240-1264 / 1510 | 59 / 62 |
 
-* Кристал `0b` на 4 потоках за 21 хв дійшов до 91 °C, що на 2 °C нижче
-  паніки теплового сторожа (93 °C). Сторож активний, у його журналі
-  (`journalctl -u gpu-thermal-guard`) за час заміру записів немає. Довший префіл або тепліша кімната можуть
-  перейти межу; карта референсна, з заводським матеріалом із фазовим
-  переходом.
-* Карта з екраном (`04`) у простої тримає 55 °C кристала й крутить
-  вентилятор, решта в простої зупиняють вентилятори (0 об/хв).
-* Температуру плати `SYSTIN` (15-21 °C, падає під навантаженням) за
-  показник не беремо: вона нижча за кімнатну й рухається навпаки.
-* Процесори й NVMe лишаються далеко від меж. Корпусні вентилятори йдуть
-  з ~820 об/хв у простої без моделі до ~1650 у префілі — удвічі; уже
-  піднята модель без запитів тримає їх на ~1270.
+* The `0b` die on 4 streams reached 91 °C in 21 min, which is 2 °C below
+  the thermal watchdog panic (93 °C). The watchdog is active, there are no records
+  in its log (`journalctl -u gpu-thermal-guard`) for the measurement time. A longer prefill or a warmer room may
+  cross the boundary; the card is a reference one, with the factory phase-change
+  material.
+* The card with the display (`04`) at idle holds 55 °C die temperature and spins its
+  fan, the others stop their fans at idle (0 rpm).
+* We do not take the board temperature `SYSTIN` (15-21 °C, falls under load) as an
+  indicator: it is below room temperature and moves the opposite way.
+* The processors and NVMe stay far from the limits. The case fans go
+  from ~820 rpm at idle without a model to ~1650 in prefill — twice as much; an already
+  loaded model without requests keeps them at ~1270.
 
-## Застереження
+## Caveats
 
-* Точка 4 потоки — з іншого підйому (`UTIL=0.93`, тепла компіляція), ніж
-  1 і 2. Швидкість від цього не залежить, місткість — залежить (табл.).
-* Обмін стадій синхронний через ОЗП; на кореневому порту процесора з RCCL
-  цифри будуть інші — насамперед декод.
-* Кожна точка — один прогін.
+* The 4-stream point comes from a different bring-up (`UTIL=0.93`, warm compilation) than
+  1 and 2. Speed does not depend on this, capacity does (table).
+* The stage exchange is synchronous through RAM; on a processor root port with RCCL
+  the figures will be different — first of all decode.
+* Each point is one run.

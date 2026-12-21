@@ -1,147 +1,147 @@
-# Паралельність, дві карти й MTP на довгому контексті: повні заміри
+# Concurrency, two cards and MTP at long context: full measurements
 
-**На яке питання відповідає.** Скільки одночасних запитів на ≈125 000
-токенів витримують 9B і 27B, з якою швидкістю, і що дають друга карта та
-спекулятивне декодування (MTP).
+**What question it answers.** How many concurrent requests of ≈125 000
+tokens 9B and 27B sustain, at what speed, and what the second card and
+speculative decoding (MTP) give.
 
-**Чинний** з 19.09.2026. Підстави рішень —
-`docs/decisions/2026-09-19-prefix-cache-and-prefill-threshold.md`, хід
-дослідження — `work/plans/plan-kv-memory-anomaly.md` §1–31, зламане —
+**Current** since 19.09.2026. The grounds for the decisions are in
+`docs/decisions/2026-09-19-prefix-cache-and-prefill-threshold.md`, the course of
+the study in `work/plans/plan-kv-memory-anomaly.md` §1–31, what was broken in
 `docs/measurements/known-defects.md`.
 
-## Умови, спільні для всіх рядків
+## Conditions common to all rows
 
-Промпт 125 000 токенів, вивід 200 токенів, `ignore_eos` і `min_tokens`
-увімкнені (інакше частина потоків видає 1–6 токенів і замір декоду
-беззмістовний). Вікно 131072, `MAXSEQ=8`, `UTIL=0,95`, кеш префіксів
-**увімкнено**, кеш KV `int4_per_token_head`. Усі підйоми **теплі**:
-`torch.compile` поза вікном профілювання, інакше він довічно з'їдає
-1,48 ГіБ кеша. Витіснень нуль у кожному рядку.
+Prompt 125 000 tokens, output 200 tokens, `ignore_eos` and `min_tokens`
+enabled (otherwise some streams produce 1–6 tokens and the decode measurement
+is meaningless). Window 131072, `MAXSEQ=8`, `UTIL=0,95`, prefix cache
+**enabled**, KV cache `int4_per_token_head`. All bring-ups are **warm**:
+`torch.compile` is outside the profiling window, otherwise it permanently eats
+1.48 GiB of cache. Preemptions are zero in every row.
 
-Ваги: `~/models/Qwen3.5-9B-AWQ`,
+Weights: `~/models/Qwen3.5-9B-AWQ`,
 `~/models/Qwen3.8-27B-AWQ`.
 
-## Як рахуються швидкості
+## How speeds are computed
 
-Обидві величини наведено **і поточково, і сукупно**, бо вони відповідають
-на різні питання: поточкова — що відчуває один клієнт, сукупна — що
-видає машина.
+Both quantities are given **both per stream and aggregate**, because they answer
+different questions: per stream is what one client feels, aggregate is what
+the machine produces.
 
-* **Поточкова** — для кожного потоку окремо: префіл
-  `промпт / час_до_першого_токена`, декод `(токенів − 1) / (час_останнього
-  − час_першого)`. У таблицях подано діапазон від найповільнішого потоку
-  до найшвидшого.
-* **Сукупний префіл** — сума поточкових. Законна, бо вікна префілу
-  збігаються: розкид часу до першого токена не перевищує 1% від його
-  тривалості, а `num_requests_waiting` нуль увесь замір.
-* **Сукупний декод** — рахований **у вікні, коли декодують усі потоки**
-  (від останнього першого токена до першого останнього), а не сумою
-  поточкових. Сума завищувала б, бо вікна потоків різної довжини: на 27B
-  з чотирма потоками сума дає 33,69, а вікно — 37,12 ток/с.
+* **Per stream** — for each stream separately: prefill
+  `prompt / time_to_first_token`, decode `(tokens − 1) / (time_of_last
+  − time_of_first)`. The tables give the range from the slowest stream
+  to the fastest.
+* **Aggregate prefill** — the sum of the per-stream values. It is legitimate because the prefill windows
+  coincide: the spread of time to first token does not exceed 1% of its
+  duration, and `num_requests_waiting` is zero for the whole measurement.
+* **Aggregate decode** — computed **in the window where all streams are decoding**
+  (from the last first token to the first last one), not as a sum of the
+  per-stream values. The sum would overstate it, because the stream windows differ in length: on 27B
+  with four streams the sum gives 33.69, and the window 37.12 tokens/s.
 
-⚠️ Два рядки з MTP на 27B перераховано вручну: прилад тоді рахував
-фрагменти потоку, а не токени, і під спекуляцією показував 37% від
-істини (10,09 замість 27,12). Виправлено 19.09; подробиці — §27 плану.
+⚠️ Two rows with MTP on 27B were recomputed by hand: the instrument then counted
+stream chunks, not tokens, and under speculation showed 37% of the
+truth (10.09 instead of 27.12). Fixed 19.09; details are in §27 of the plan.
 
-## 9B: одна карта проти двох, з MTP і без
+## 9B: one card against two, with and without MTP
 
-| TP | потоків | MTP | порція | поріг | блоків | пік блоків | префіл поточково, ток/с | префіл сукупно, ток/с | декод поточково, ток/с | декод сукупно, ток/с |
+| TP | streams | MTP | chunk | threshold | blocks | peak blocks | prefill per stream, tokens/s | prefill aggregate, tokens/s | decode per stream, tokens/s | decode aggregate, tokens/s |
 |---:|---:|:--|---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 | 1 | — | 8192 | 1024 | 326 | 68 | 379,2 | 379,2 | 30,17 | **30,17** |
-| 1 | 4 | — | 8192 | 1024 | 327 | 272 | 106,2–106,3 | 425,0 | 10,36–11,06 | **43,46** |
-| 1 | 4 | — | 2048 | 512 | 307 | 272 | 103,6–103,7 | 414,4 | 10,33–11,10 | **43,63** |
-| 1 | 1 | n=2 | 8192 | 1024 | 250 | 73 | 336,3 | 336,3 | 49,15 | **49,15** |
-| 1 | 4 | n=2 | 2048 | 512 | 301 | 292 | 94,4–94,5 | 377,6 | 11,56–12,34 | **48,57** |
-| 2 | 1 | — | 8192 | 1024 | 1240 | 68 | 694,0 | 694,0 | 53,12 | **53,12** |
-| 2 | 4 | — | 8192 | 1024 | 1240 | 269 | 203,7–206,1 | 817,1 | 11,89–20,47 | **73,31** |
-| 2 | 8 | — | 8192 | 1024 | 1240 | 541 | 102,5–103,9 | 821,6 | 5,72–10,43 | **78,71** |
+| 1 | 1 | — | 8192 | 1024 | 326 | 68 | 379.2 | 379.2 | 30.17 | **30.17** |
+| 1 | 4 | — | 8192 | 1024 | 327 | 272 | 106.2–106.3 | 425.0 | 10.36–11.06 | **43.46** |
+| 1 | 4 | — | 2048 | 512 | 307 | 272 | 103.6–103.7 | 414.4 | 10.33–11.10 | **43.63** |
+| 1 | 1 | n=2 | 8192 | 1024 | 250 | 73 | 336.3 | 336.3 | 49.15 | **49.15** |
+| 1 | 4 | n=2 | 2048 | 512 | 301 | 292 | 94.4–94.5 | 377.6 | 11.56–12.34 | **48.57** |
+| 2 | 1 | — | 8192 | 1024 | 1240 | 68 | 694.0 | 694.0 | 53.12 | **53.12** |
+| 2 | 4 | — | 8192 | 1024 | 1240 | 269 | 203.7–206.1 | 817.1 | 11.89–20.47 | **73.31** |
+| 2 | 8 | — | 8192 | 1024 | 1240 | 541 | 102.5–103.9 | 821.6 | 5.72–10.43 | **78.71** |
 
-Вісім потоків відпрацювали 1238,2 с — усі вісім відповідей по 125 000
-токенів за 20,6 хвилини.
+Eight streams worked for 1238.2 s — all eight answers over 125 000
+tokens in 20.6 minutes.
 
-## 27B (завжди TP=2)
+## 27B (always TP=2)
 
-| потоків | MTP | порція | поріг | блоків | пік блоків | префіл поточково, ток/с | префіл сукупно, ток/с | декод поточково, ток/с | декод сукупно, ток/с |
+| streams | MTP | chunk | threshold | blocks | peak blocks | prefill per stream, tokens/s | prefill aggregate, tokens/s | decode per stream, tokens/s | decode aggregate, tokens/s |
 |---:|:--|---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 | — | 2048 | 512 | 194 | 48 | 226,7 | 226,7 | 20,50 | **20,39** |
-| 4 | — | 2048 | 512 | 195 | 189 | 64,0–64,6 | 256,6 | 5,36–9,44 | **37,12** |
-| 1 | n=2 | 2048 | 512 | 144 | 53 | 208,4 | 208,4 | 27,12 | **27,12** |
-| 2 | n=2 | 2048 | 512 | 144 | 103 | 112,5–113,4 | 226,0 | 9,16–16,72 | **25,89** |
+| 1 | — | 2048 | 512 | 194 | 48 | 226.7 | 226.7 | 20.50 | **20.39** |
+| 4 | — | 2048 | 512 | 195 | 189 | 64.0–64.6 | 256.6 | 5.36–9.44 | **37.12** |
+| 1 | n=2 | 2048 | 512 | 144 | 53 | 208.4 | 208.4 | 27.12 | **27.12** |
+| 2 | n=2 | 2048 | 512 | 144 | 103 | 112.5–113.4 | 226.0 | 9.16–16.72 | **25.89** |
 
-Рядок «4 потоки без MTP» — це і є виконання мети на 27B: пік 189 блоків
-із 195 (97%), витіснень 0, у черзі 0, загалом 1973,6 с, VRAM 15,64 і
-15,31 із 15,98 ГіБ.
+The row "4 streams without MTP" is the achievement of the goal on 27B: peak 189 blocks
+out of 195 (97%), preemptions 0, queue 0, 1973.6 s in total, VRAM 15.64 and
+15.31 out of 15.98 GiB.
 
-⚠️ **27B з MTP на 4 потоки неможлива за пам'яттю:** 53 блоки на запит при
-144 наявних дають 212 проти 144. Прогін замінено на 2 потоки до запуску.
+⚠️ **27B with MTP for 4 streams is impossible because of memory:** 53 blocks per request with
+144 available gives 212 against 144. The run was replaced with 2 streams before launch.
 
-## Що з цих чисел випливає
+## What follows from these numbers
 
-**Друга карта множить місткість учетверо, не вдвічі** — 1240 блоків проти
-326. Половиняться і ваги на карті, і кожен блок кеша. При 68 блоках на
-запит стеля близько **18 запитів** на 125 000 токенів.
+**The second card multiplies capacity by four, not two** — 1240 blocks against
+326. Both the weights on the card and each cache block are halved. At 68 blocks per
+request the ceiling is about **18 requests** of 125 000 tokens.
 
-| перехід | префіл | декод |
+| transition | prefill | decode |
 |---|---:|---:|
-| 9B, 1 потік: TP=1 → TP=2 | +83% | +76% |
-| 9B, 4 потоки: TP=1 → TP=2 | +97% | +69% |
-| 9B, TP=2: 4 → 8 потоків | +0,6% | +7,4% |
+| 9B, 1 stream: TP=1 → TP=2 | +83% | +76% |
+| 9B, 4 streams: TP=1 → TP=2 | +97% | +69% |
+| 9B, TP=2: 4 → 8 streams | +0.6% | +7.4% |
 
-Між 4 і 8 потоками пропускна здатність майже не росте: вузьке місце —
-обчислення, а не пам'ять. Місця в кеші при цьому лишається вдвічі більше,
-ніж зайнято (541 з 1240).
+Between 4 and 8 streams the throughput hardly grows: the bottleneck is
+computation, not memory. At the same time there is still twice as much room in the cache
+as is occupied (541 out of 1240).
 
-**MTP виграє на малій паралельності й майже зникає на великій:**
+**MTP wins at low concurrency and almost vanishes at high:**
 
-| модель | потоків | без MTP | з MTP | виграш |
+| model | streams | without MTP | with MTP | gain |
 |---|---:|---:|---:|---:|
-| 9B | 1 | 30,17 | 49,15 | **+63%** |
-| 9B | 4 | 43,63 | 48,57 | **+11,3%** |
-| 27B | 1 | 20,39 | 27,12 | **+32%** |
+| 9B | 1 | 30.17 | 49.15 | **+63%** |
+| 9B | 4 | 43.63 | 48.57 | **+11.3%** |
+| 27B | 1 | 20.39 | 27.12 | **+32%** |
 
-Префіл при цьому втрачає: 9B на одному потоці 336,3 проти 379,2 ток/с
-(−11,3%), на чотирьох 94,4 проти 103,6 (−8,8%).
+Prefill loses at the same time: 9B on one stream 336.3 against 379.2 tokens/s
+(−11.3%), on four 94.4 against 103.6 (−8.8%).
 
-**Ціна MTP в пам'яті подвійна.** Запит займає 73 блоки замість 68, і
-водночас загальна місткість падає з 326 до 250 при порції 8192 — чотири
-потоки (292 блоки) туди не вміщаються. Перед прогоном звіряти
-`потоків × 73 <= блоків`.
+**The memory price of MTP is double.** A request takes 73 blocks instead of 68, and
+at the same time the total capacity falls from 326 to 250 at chunk 8192 — four
+streams (292 blocks) do not fit there. Before a run check
+`streams × 73 <= blocks`.
 
-## Короткі проби на двох картах (4000 токенів)
+## Short probes on two cards (4000 tokens)
 
-Зняті під час звуження причини одноразового падіння; корисні як
-верхня межа швидкості без тиску на кеш.
+Taken while narrowing down the cause of a one-time crash; useful as an
+upper bound of speed without pressure on the cache.
 
-| вікно | порція | блоків | пік | префіл, ток/с | декод, ток/с |
+| window | chunk | blocks | peak | prefill, tokens/s | decode, tokens/s |
 |---:|---:|---:|---:|---:|---:|
-| 8192 | 2048 | 1118 | 8 | 856,2 | 78,85 |
-| 131072 | 8192 | 1141 | 8 | 1330,2 | 77,02 |
+| 8192 | 2048 | 1118 | 8 | 856.2 | 78.85 |
+| 131072 | 8192 | 1141 | 8 | 1330.2 | 77.02 |
 
-## Робочі конфігурації
+## Working configurations
 
 ```
-9B, 4 і більше потоків:
+9B, 4 or more streams:
   TP=2  CTX=131072  MAXSEQ=8  BATCHTOK=8192  UTIL=0.95
   --enable-prefix-caching --long-prefill-token-threshold 1024
 
-9B, одна карта:
+9B, one card:
   TP=1  CTX=131072  MAXSEQ=8  BATCHTOK=2048  UTIL=0.95
   --enable-prefix-caching --long-prefill-token-threshold 512
 
-27B, 4 потоки:
+27B, 4 streams:
   TP=2  CTX=131072  MAXSEQ=8  BATCHTOK=2048  UTIL=0.95
   --enable-prefix-caching --long-prefill-token-threshold 512
 
-MTP (SPEC_N=2): лише за малої паралельності.
+MTP (SPEC_N=2): only at low concurrency.
 ```
 
-Обмеження, спільне для всіх: `порція >= потоків × поріг`, інакше потоки
-серіалізуються.
+A constraint common to all: `chunk >= streams × threshold`, otherwise the streams
+are serialized.
 
-## Чим заміряно
+## What it was measured with
 
-`tests/tools/kv-speed.sh` (швидкість, N потоків, з MTP або без),
-`tests/tools/kv-meta.sh` (підсумковий прогін із перевіркою теплого
-звернення), `tests/tools/kv-concurrency.py` (сам замір). Сирі числа —
-`work/dani/kv-concurrency.jsonl`, зведення прогонів —
+`tests/tools/kv-speed.sh` (speed, N streams, with or without MTP),
+`tests/tools/kv-meta.sh` (summary run with a check of a warm
+request), `tests/tools/kv-concurrency.py` (the measurement itself). Raw numbers are in
+`work/dani/kv-concurrency.jsonl`, run summaries in
 `work/dani/zhurnaly/speed-*.out`.

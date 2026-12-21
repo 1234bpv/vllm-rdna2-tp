@@ -1,81 +1,81 @@
-# Е6.1: основа лінійних ядер, 27.09.2026
+# E6.1: baseline of linear kernels, 27.09.2026
 
-Дослідження завершено без зміни встановленого ядра: на фактичних
-qkv/gate_up найкращим із перевірених лишився чинний вибір. Ц10
-(≥15%) не досягнуто; закриття за правилом плану для виграшу <5%.
+The study is finished without changing the installed kernel: on the actual
+qkv/gate_up the current choice remained the best of those checked. Ts10
+(≥15%) is not reached; closed by the plan rule for a gain <5%.
 
 `tests/tools/skinny-accept.py`, GPU2 RX6800, group_size=128, fp16,
-граф із 32 викликів, медіана дев’яти вимірювань. Усі 20 точок
-завершено, скінченні виходи, graph=eager побітово. Еталони збережено
-для майбутнього кандидата; це ще не перевірка побітовості кандидата.
+graph of 32 calls, median of nine measurements. All 20 points
+are completed, outputs finite, graph=eager bitwise. References are saved
+for a future candidate; this is not yet a bitwise check of a candidate.
 
-| Форма K×M | N=1, мс | N=2 | N=3 | N=4 | N=5 | N4/N1 |
+| Shape K×M | N=1, ms | N=2 | N=3 | N=4 | N=5 | N4/N1 |
 |---|---:|---:|---:|---:|---:|---:|
 | qkv_proj 5120×7168 | 0.045931 | 0.054421 | 0.054079 | 0.062864 | 0.080640 | 1.369 |
 | gate_up 5120×17408 | 0.097074 | 0.116515 | 0.120391 | 0.140693 | 0.183600 | 1.449 |
 | gdn_qkvz 5120×8192 | 0.050619 | 0.060229 | 0.064275 | 0.074511 | 0.097068 | 1.472 |
 | legacy_qkv_no_gate 5120×4096 | 0.031702 | 0.037340 | 0.056753 | 0.069086 | 0.081569 | 2.179 |
 
-Фактичний gated qkv TP2 має 7168 виходів, а не 4096; стару форму
-збережено як контроль. Історичні ×2,43 на іншому приладі/формі не
-можна вважати сьогоднішньою основою. Повторювана вага вміщується в
-Infinity Cache; результати не є наскрізною смугою всіх шарів моделі.
+The actual gated qkv TP2 has 7168 outputs, not 4096; the old shape
+is kept as a control. The historical ×2.43 on a different device/shape cannot
+be considered today's baseline. The repeated weight fits into
+Infinity Cache; the results are not the end-to-end bandwidth of all model layers.
 
-Назви ядер із профайлера підтвердили вибір параметрів встановленої
-бібліотеки. Runtime multi_processor_count=30 (WGP, не 60 фізичних CU).
-N1: YTILE2/UNRL4; N2: 2/2. N3–5: 4/1 для qkv7168, gate_up17408,
-GDN8192; старі 4096 лишаються на 2/4. Це конкретна різниця шляхів,
-але її внесок у час ще треба перевірити.
+Kernel names from the profiler confirmed the parameter choice of the installed
+library. Runtime multi_processor_count=30 (WGP, not 60 physical CU).
+N1: YTILE2/UNRL4; N2: 2/2. N3–5: 4/1 for qkv7168, gate_up17408,
+GDN8192; the old 4096 stay at 2/4. This is a concrete difference of paths,
+but its contribution to time still has to be checked.
 
-Підготовлено ізольований перебір `tests/tools/skinny-tile-study.py`:
-2/1, 2/2, 2/4, 4/1, 4/2, кожен вихід порівнюється побітово зі
-встановленим оператором, з випадковими асиметричними zero points.
-N1 зберігає параметри основи. GPU-перебір не запускається, доки
-черга PP не зупинить сервер. Бібліотека досліду окрема, форк не змінено.
+An isolated sweep `tests/tools/skinny-tile-study.py` was prepared:
+2/1, 2/2, 2/4, 4/1, 4/2, each output is compared bitwise with
+the installed operator, with random asymmetric zero points.
+N1 keeps the baseline parameters. The GPU sweep is not started until
+the PP queue stops the server. The experiment library is separate, the fork is not changed.
 
-Джерело основи: `logs/skinny-base-2026-09-27.json`, `.pt`, `.log`.
-SHA256 встановленої бібліотеки: `607c3e00f89aec7a5456f284ef756a66ea76ade84cb1ad5e675d4e09b130a770`.
+Baseline source: `logs/skinny-base-2026-09-27.json`, `.pt`, `.log`.
+SHA256 of the installed library: `607c3e00f89aec7a5456f284ef756a66ea76ade84cb1ad5e675d4e09b130a770`.
 
-## Ізольований перебір: результат
+## Isolated sweep: result
 
-`logs/skinny-tile-2026-09-27-v2.json`: 120/120 комбінацій
-(4 форми × N1…5 × основа та 5 варіантів) побітово збіглися зі
-встановленим оператором, зокрема з випадковими zero points 0…15.
-Перевірено eager і graph; перед replay вихід заповнюється NaN, отже
-порожній граф не може пройти. Встановлена бібліотека не перебудовувалась.
+`logs/skinny-tile-2026-09-27-v2.json`: 120/120 combinations
+(4 shapes × N1…5 × baseline and 5 variants) matched
+the installed operator bitwise, including with random zero points 0…15.
+Both eager and graph were checked; before replay the output is filled with NaN, so
+an empty graph cannot pass. The installed library was not rebuilt.
 
-Час N=4, мс; `YTILE/UNRL`:
+Time N=4, ms; `YTILE/UNRL`:
 
-| Форма | Основа | 2/1 | 2/2 | 2/4 | 4/1 | 4/2 |
+| Shape | Baseline | 2/1 | 2/2 | 2/4 | 4/1 | 4/2 |
 |---|---:|---:|---:|---:|---:|---:|
 | qkv_proj | 0.063238 | 0.109042 | 0.103023 | 0.106061 | 0.063255 | 0.073732 |
 | gate_up | 0.141511 | 0.253649 | 0.241703 | 0.246558 | 0.141521 | 0.166854 |
 | gdn_qkvz | 0.075066 | 0.124956 | 0.118141 | 0.121515 | 0.075056 | 0.088558 |
 | legacy_qkv_no_gate | 0.069327 | 0.071839 | 0.067253 | 0.069363 | 0.041288 | 0.051172 |
 
-Для фактичних qkv7168 і gate_up17408 вибір 4/1 уже найкращий серед
-перевірених. Дубль 4/1 відрізняється від основи менш ніж на 0,1%;
-прискорення ≥5%, тим паче ≥15%, не знайдено. Зменшення YTILE до 2
-сповільнює ці форми, підняття UNRL до 2 при YTILE4 теж гірше.
+For the actual qkv7168 and gate_up17408 the choice 4/1 is already the best among
+those checked. The duplicate 4/1 differs from the baseline by less than 0.1%;
+no speed-up ≥5%, let alone ≥15%, was found. Reducing YTILE to 2
+slows down these shapes, raising UNRL to 2 with YTILE4 is also worse.
 
-На історичній формі 4096 вибір 4/1 скорочує час 0,069327→0,041288 мс
-(≈40,4%, швидкість ≈+67,9%). Отже вибір диспетчера 2/4 пояснює значну
-частину великого N4/N1 саме для старої форми. Це **не** виконання Ц10
-для фактичного gated qkv і gate_up. Різниця форм і вибору ядра пояснює,
-чому старий прогноз ×2,43 не переноситься на нинішню модель. Немає
-підстав міняти диспетчер робочої моделі; глобальний перебір усіх
-можливих реалізацій не проводився.
+On the historical shape 4096 the choice 4/1 reduces time 0.069327→0.041288 ms
+(≈40.4%, speed ≈+67.9%). So the dispatcher choice 2/4 explains a considerable
+part of the large N4/N1 specifically for the old shape. This is **not** fulfilment of Ts10
+for the actual gated qkv and gate_up. The difference in shapes and kernel choice explains
+why the old forecast ×2.43 does not carry over to the current model. There are no
+grounds to change the dispatcher of the production model; a global sweep of all
+possible implementations was not carried out.
 
-Наскрізний повтор TP не потрібний за п. 6.1: зміни ядра для
-встановлення немає. Контроль N1 в ізольованій бібліотеці зберігав
-чинні параметри, усі виходи збіглися, але це не твердження про нове
-встановлене ядро або доведену оптимальність чинного.
+An end-to-end TP repeat is not needed under item 6.1: there is no kernel change
+to install. The N1 control in the isolated library kept the
+current parameters, all outputs matched, but this is not a statement about a new
+installed kernel or a proven optimality of the current one.
 
-### Відкинуті спроби приладу
+### Rejected instrument attempts
 
-Перша компіляція впала через невідповідний HIP bfloat16 header;
-виправлено на `hip/hip_bf16.h`. Перший GPU-прогін
-`logs/skinny-tile-2026-09-27.json` виміряв порожній граф: C-виклик
-тримав stream, узятий до `torch.cuda.graph`. Його часи **недійсні**.
-У v2 stream береться всередині виклику, а перевірка перезапису NaN
-підтверджує фактичне виконання. Висновки вище лише за v2.
+The first compilation failed because of an unsuitable HIP bfloat16 header;
+fixed to `hip/hip_bf16.h`. The first GPU run
+`logs/skinny-tile-2026-09-27.json` measured an empty graph: the C call
+held a stream taken before `torch.cuda.graph`. Its times are **invalid**.
+In v2 the stream is taken inside the call, and the NaN overwrite check
+confirms actual execution. The conclusions above rest on v2 only.

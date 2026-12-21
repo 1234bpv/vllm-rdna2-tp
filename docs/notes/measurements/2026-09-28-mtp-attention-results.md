@@ -1,39 +1,39 @@
-# Результати дослідження: TP=2, MTP та ядро уваги (Triton vs HIP C++)
+# Study results: TP=2, MTP and the attention kernel (Triton vs HIP C++)
 
-**Дата:** 2026-09-28  
-**Ревізія коду:** `e7e3cfe81a`  
-**Модель:** `~/models/Qwen3.8-27B-AWQ` (27B-AWQ, KV int4_per_token_head)  
-**Конфігурація запуску:** TP=2 (GPU0,1 gfx1030), PP=1, UTIL=0.92, BATCHTOK=8192, LONGPREFILL=2048, CTX=262144, MAXSEQ=8  
-**Стенд і приладдя:** `tests/tools/mtp-sweep-run.sh`, `tests/tools/pp3-sweep.sh`, `tests/tools/kv-concurrency.py`, `tests/tools/decode-greedy-compare.py`  
+**Date:** 2026-09-28  
+**Code revision:** `e7e3cfe81a`  
+**Model:** `~/models/Qwen3.8-27B-AWQ` (27B-AWQ, KV int4_per_token_head)  
+**Launch configuration:** TP=2 (GPU0,1 gfx1030), PP=1, UTIL=0.92, BATCHTOK=8192, LONGPREFILL=2048, CTX=262144, MAXSEQ=8  
+**Measurement scripts and tooling:** `tests/tools/mtp-sweep-run.sh`, `tests/tools/pp3-sweep.sh`, `tests/tools/kv-concurrency.py`, `tests/tools/decode-greedy-compare.py`  
 
-> **Виправлення 29.09.2026 (Claude Opus 5.5).** Таблиці розділів 1–3
-> звірено із сирими даними (`work/dani/kv-concurrency.jsonl`, останні 36
-> записів; `logs/mtp-*-spec2-*-spec-metrics.jsonl`) — числа правильні.
-> Хибними були пояснення. Переписано розділи 4, 6 і 7, додано розділ 8:
+> **Correction 29.09.2026 (Claude Opus 5.5).** The tables of sections 1–3
+> were checked against the raw data (`work/dani/kv-concurrency.jsonl`, the last 36
+> records; `logs/mtp-*-spec2-*-spec-metrics.jsonl`) - the numbers are correct.
+> The explanations were wrong. Sections 4, 6 and 7 were rewritten, section 8 was added:
 >
-> 1. «HIP не допомагає під MTP, бо увага — лише 1,3% кроку» — хибно.
->    HIP-ядро запускається лише при `max_seqlen_q == 1`
->    (`src/vllm/vllm/v1/attention/ops/int4_per_token_head.py:1008`), а крок
->    перевірки при `SPEC_N=2` має 3 токени запиту (1 + 2 чернетки), не 2.
->    У профілі `new`+MTP: 30 запусків HIP проти 510 Triton `_attn_packed`.
->    Увагу основної моделі під MTP рахує Triton повністю.
-> 2. «Крок MTP 220 мс» і частки кроку — з прогону під профілювальником
->    (декод під ним 4,2 ток/с на потік). Справжній крок MTP на одному
->    потоці — 41,6 мс на 300 токенах і 82,8 мс на 125k (розділ 8).
-> 3. Падіння MTP на кількох потоках — не «природна перевага пакетування
->    на RDNA2», а відома стеля скінні-ядра: понад 5 токенів на крок
->    (у `down_proj` понад 3) лінійні шари викликаються кілька разів і
->    перечитують вагу (пам'ять `skinny-kernel-token-ceiling`, 14.09).
-> 4. Потреба 4 × 125k під MTP — 4 × 53 = 212 блоки (заміряний пік одного
->    запиту 53), а не 4 × 47 = 188.
+> 1. "HIP does not help under MTP because attention is only 1.3% of the step" - wrong.
+>    The HIP kernel is launched only with `max_seqlen_q == 1`
+>    (`src/vllm/vllm/v1/attention/ops/int4_per_token_head.py:1008`), and the verification
+>    step with `SPEC_N=2` has 3 query tokens (1 + 2 drafts), not 2.
+>    In the `new`+MTP profile: 30 HIP launches against 510 Triton `_attn_packed`.
+>    Attention of the main model under MTP is computed entirely by Triton.
+> 2. "MTP step 220 ms" and the step shares are from a run under the profiler
+>    (decode under it is 4.2 tok/s per stream). The real MTP step on one
+>    stream is 41.6 ms at 300 tokens and 82.8 ms at 125k (section 8).
+> 3. The MTP drop on several streams is not a "natural advantage of batching
+>    on RDNA2" but the known ceiling of the skinny kernel: above 5 tokens per step
+>    (above 3 in `down_proj`) the linear layers are called several times and
+>    reread the weight (memory `skinny-kernel-token-ceiling`, 14.09).
+> 4. The need of 4 × 125k under MTP is 4 × 53 = 212 blocks (the measured peak of one
+>    request is 53), not 4 × 47 = 188.
 
 ---
 
-## 1. Загальне зведення швидкості декоду (ток/с)
+## 1. General summary of decode speed (tok/s)
 
-Усі точки виміряно на однакових засівах (`2809300x`, `2832000x`, `2812500x`) з генерацією 256 токенів на потік (перевірено за `token_ids_v2`, 0 помилок у залікових точках, 0 витіснень кешу).
+All points were measured on the same seeds (`2809300x`, `2832000x`, `2812500x`) with generation of 256 tokens per stream (checked by `token_ids_v2`, 0 errors in counted points, 0 cache preemptions).
 
-| Контекст | Потоків | Triton no-MTP (spec0) | HIP no-MTP (spec0) | Triton MTP (spec2) | HIP MTP (spec2) | Triton→HIP у MTP (%) | MTP vs no-MTP (HIP) (%) |
+| Context | Streams | Triton no-MTP (spec0) | HIP no-MTP (spec0) | Triton MTP (spec2) | HIP MTP (spec2) | Triton→HIP under MTP (%) | MTP vs no-MTP (HIP) (%) |
 |:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | **300** | 1 | 34.49 | 34.55 | 71.35 | 68.62 | **-3.82%** | **+98.63%** |
 | **300** | 2 | 60.33 | 61.06 | 60.28 | 59.33 | **-1.57%** | **-2.83%** |
@@ -43,32 +43,32 @@
 | **32 768** | 4 | 77.45 | 90.57 | 50.44 | 51.03 | **+1.18%** | **-43.66%** |
 | **125 000** | 1 | 25.14 | 31.03 | 34.21 | 34.41 | **+0.58%** | **+10.91%** |
 | **125 000** | 2 | 36.64 | 49.73 | 33.08 | 33.39 | **+0.94%** | **-32.86%** |
-| **125 000** | 4 | *таймаут 3540с* | *пропущено* | *не вміщується* | *не вміщується* | — | — |
+| **125 000** | 4 | *timeout 3540s* | *skipped* | *does not fit* | *does not fit* | — | — |
 
 ---
 
-## 2. Швидкість та затримка префілу (TTFT)
+## 2. Prefill speed and latency (TTFT)
 
-Префіл виконується однаковим шляхом (chunked prefill, BATCHTOK=8192, LONGPREFILL=2048) незалежно від ядра декоду. Нижче наведено середній час до першого токена (TTFT) та сукупну швидкість префілу:
+Prefill runs along the same path (chunked prefill, BATCHTOK=8192, LONGPREFILL=2048) regardless of the decode kernel. Below are the mean time to first token (TTFT) and the total prefill speed:
 
-| Контекст | Потоків | TTFT no-MTP Triton | TTFT no-MTP HIP | TTFT MTP Triton | TTFT MTP HIP | Префіл ток/с (MTP) | Префіл ток/с (no-MTP) |
+| Context | Streams | TTFT no-MTP Triton | TTFT no-MTP HIP | TTFT MTP Triton | TTFT MTP HIP | Prefill tok/s (MTP) | Prefill tok/s (no-MTP) |
 |:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| **300** | 1 | 0.480 с | 0.494 с | 0.503 с | 0.527 с | ~570–596 | ~610–624 |
-| **300** | 2 | 0.808 с | 0.829 с | 6.662 с | 6.063 с | ~90–99 | ~723–742 |
-| **300** | 4 | 1.219 с | 1.381 с | 1.586 с | 1.273 с | ~756–1058 | ~1107–1161 |
-| **32 768** | 1 | 59.261 с | 59.097 с | 61.757 с | 61.731 с | ~530.8 | ~554.5 |
-| **32 768** | 2 | 112.270 с | 112.103 с | 115.988 с | 115.898 с | ~566.0 | ~585.0 |
-| **32 768** | 4 | 223.984 с | 223.928 с | 232.977 с | 232.841 с | ~563.9 | ~585.9 |
-| **125 000** | 1 | 442.083 с | 441.968 с | 462.245 с | 462.348 с | ~270.4 | ~282.8 |
-| **125 000** | 2 | 845.520 с | 845.438 с | 884.208 с | 884.241 с | ~282.7 | ~295.7 |
+| **300** | 1 | 0.480 s | 0.494 s | 0.503 s | 0.527 s | ~570–596 | ~610–624 |
+| **300** | 2 | 0.808 s | 0.829 s | 6.662 s | 6.063 s | ~90–99 | ~723–742 |
+| **300** | 4 | 1.219 s | 1.381 s | 1.586 s | 1.273 s | ~756–1058 | ~1107–1161 |
+| **32 768** | 1 | 59.261 s | 59.097 s | 61.757 s | 61.731 s | ~530.8 | ~554.5 |
+| **32 768** | 2 | 112.270 s | 112.103 s | 115.988 s | 115.898 s | ~566.0 | ~585.0 |
+| **32 768** | 4 | 223.984 s | 223.928 s | 232.977 s | 232.841 s | ~563.9 | ~585.9 |
+| **125 000** | 1 | 442.083 s | 441.968 s | 462.245 s | 462.348 s | ~270.4 | ~282.8 |
+| **125 000** | 2 | 845.520 s | 845.438 s | 884.208 s | 884.241 s | ~282.7 | ~295.7 |
 
 ---
 
-## 3. Метрики спекулятивного декодування (MTP SPEC_N=2)
+## 3. Speculative decoding metrics (MTP SPEC_N=2)
 
-Метрики зафіксовано через дельти лічильників Prometheus `/metrics` між початком і завершенням кожного тесту (`tests/tools/mtp-metrics.py`):
+The metrics were recorded through deltas of Prometheus `/metrics` counters between the start and the end of each test (`tests/tools/mtp-metrics.py`):
 
-| Точка | Контекст | Потоків | Чернеток (drafts) | Токенів чернетки | Прийнято токенів | Відсоток прийняття (Rate) | Прийнято / чернетку |
+| Point | Context | Streams | Drafts | Draft tokens | Accepted tokens | Acceptance rate (Rate) | Accepted / draft |
 |:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | **short1** | 300 | 1 | 86.0 | 172.0 | 171.0 | **99.42%** | **1.988** |
 | **short2** | 300 | 2 | 175.0 | 350.0 | 339.0 | **96.86%** | **1.937** |
@@ -79,149 +79,149 @@
 | **long1** | 125 000 | 1 | 90.0 | 180.0 | 166.0 | **92.22%** | **1.844** |
 | **long2** | 125 000 | 2 | 184.0 | 368.0 | 330.0 | **89.67%** | **1.793** |
 
-*Примітка:* Рівень прийняття чернеток дуже високий (87–99%), що підтверджує високу якість MTP-голови Qwen3.8-27B. Показники Triton та HIP ідентичні в межах детермінізму генерації.
+*Note:* The draft acceptance level is very high (87–99%), which confirms the high quality of the MTP head of Qwen3.8-27B. The Triton and HIP figures are identical within the determinism of generation.
 
 ---
 
-## 4. Фактичний шлях ядер у профілях
+## 4. Actual kernel path in the profiles
 
-*Переписано 29.09.2026: попередня редакція подавала часи з профільованого
-прогону як час кроку і хибно пояснювала, чому HIP не діє під MTP.*
+*Rewritten 29.09.2026: the previous version presented times from a profiled
+run as step time and wrongly explained why HIP does not act under MTP.*
 
-Профілі (`logs/profile-mtp-*`) зняті на точці 4 × 300 токенів, 64 токени
-відповіді, під профілювальником торча. Профілювальник сповільнює сервер
-у рази: у прогоні `profile` без MTP декод — 4,2 ток/с на потік проти
-24,9 у тій самій точці без профілю. Тому **абсолютні часи з профілю
-(«крок 220 мс», «увага 2,9 мс = 1,3% кроку») не є часом кроку** і для
-висновків про частки не годяться. Справжні часи кроку — у розділі 8.
+The profiles (`logs/profile-mtp-*`) were taken at the point 4 × 300 tokens, 64 response
+tokens, under the torch profiler. The profiler slows down the server
+several times over: in the run `profile` without MTP decode is 4.2 tok/s per stream against
+24.9 at the same point without the profile. Therefore **absolute times from the profile
+("step 220 ms", "attention 2.9 ms = 1.3% of the step") are not step time** and are not
+suitable for conclusions about shares. The real step times are in section 8.
 
-Лічильник запусків ядер уваги, ранг 0 (з `*.pt.trace.json.gz`):
+Attention kernel launch counter, rank 0 (from `*.pt.trace.json.gz`):
 
-| прогін | HIP `int4_decode_attn_kernel` | Triton `_attn_packed` | `reduce_segments` |
+| run | HIP `int4_decode_attn_kernel` | Triton `_attn_packed` | `reduce_segments` |
 |---|---:|---:|---:|
 | `new`, MTP | **30** | **510** | 506 |
 | `triton`, MTP | 0 | 540 | 506 |
-| `new`, без MTP | 448 | 32 (префіл) | 448 |
+| `new`, without MTP | 448 | 32 (prefill) | 448 |
 
-Причина — умова виклику HIP: `use_3d and max_seqlen_q == 1 and
+The reason is the HIP call condition: `use_3d and max_seqlen_q == 1 and
 VLLM_ROCM_INT4_DECODE_KERNEL == "new"`
-(`src/vllm/vllm/v1/attention/ops/int4_per_token_head.py:1008`). При
-`SPEC_N=2` кожен крок основної моделі перевіряє 1 + 2 = **3** токени
-запиту (не 2, як стояло раніше). Такі кроки йдуть тривимірним шляхом
-Triton (`VLLM_ROCM_ATTN_3D_SPEC=1`, тому `reduce_segments` є), але не HIP.
-HIP ловить лише поодинокі кроки з одним токеном. Отже, **під MTP
-перемикач `new` не змінює ядра уваги основної моделі взагалі** — звідси
-різниця швидкості в межах шуму (−3,8…+1,2%), а не через малу частку уваги.
+(`src/vllm/vllm/v1/attention/ops/int4_per_token_head.py:1008`). With
+`SPEC_N=2` every step of the main model verifies 1 + 2 = **3** query
+tokens (not 2, as stated earlier). Such steps go along the three-dimensional Triton
+path (`VLLM_ROCM_ATTN_3D_SPEC=1`, hence `reduce_segments` is present), but not HIP.
+HIP catches only isolated steps with one token. So **under MTP
+the `new` switch does not change the attention kernel of the main model at all** - hence
+the speed difference within noise (−3.8…+1.2%), and not because of a small share of attention.
 ---
 
-## 5. Контроль якості жадібної генерації (Greedy Output)
+## 5. Quality control of greedy generation (Greedy Output)
 
-Перевірено через `tests/tools/decode-greedy-compare.py`:
+Checked via `tests/tools/decode-greedy-compare.py`:
 
-1. **Triton MTP проти HIP MTP:**
-   - Повне 100% побітове збігання токенів: **256 із 256 токенів** для всіх 4 тестових промптів.
-   - Середня та максимальна розбіжність логітів: `|Δlp| = 0.0000`.
-   - *Виправлено 29.09.2026:* тут стояло «ядро HIP у спекулятивному режимі працює еквівалентно Triton». Збіг цього не доводить: під MTP HIP-ядро майже не викликається (розділ 4), тож обидва прогони рахують увагу тим самим Triton.
-2. **MTP проти no-MTP (HIP):**
-   - Розбіжності з'являються на граничних токенах (де різниця між top-1 та top-2 становить <0.2 logprob), що є природною властивістю спекулятивного декодування через інший порядок додавання та верифікацію кандидатів.
-
----
-
-## 6. Непроведені точки
-
-*Числа виправлено 29.09.2026.*
-
-**4 × 125 000 з MTP.** Стартовий кеш — 158 блоків проти 215–219 без MTP
-(ваги й буфери чернеткової голови). Заміряний пік одного запиту 125k з
-MTP — **53 блоки** (`long1`, без MTP — 48), тож чотири запити потребують
-близько 212 блоків, а не 188, як стояло раніше. `212 > 158`: максимум —
-2 запити із запасом (два заміряні: пік 106). Точку свідомо пропущено.
-
-**4 × 125 000 без MTP, Triton.** Запис у `kv-concurrency.jsonl` є
-(`point=long4`, 21:21:36), але недійсний: чотири відповіді повернули
-HTTP 200 через 1314,6 с без підсумку `usage` («довжина промпта None»),
-лічильник витіснень прочитати не вдалося, пік 169 блоків із 215. Сервер
-обірвала власна межа 3540 с посеред префілу 4 × 125k (близько 1700 с за
-лінійною оцінкою від 2 × 125k = 845 с). Точка не мірялася, а не
-«не вмістилася». Для HIP без MTP її свідомо пропущено (`SKIP_LONG4=1`).
-
-**Аномалія, не пояснена:** перший токен у точці 300 × 2 з MTP — 6,7 і
-6,1 с проти 0,8 с без MTP і 0,5 с на одному потоці з MTP. На
-швидкість декоду (спільне вікно) вона не впливає, але причину не
-з'ясовано; «префіл ~90–99 ток/с» у розділі 2 — наслідок цієї затримки,
-а не швидкість префілу.
+1. **Triton MTP against HIP MTP:**
+   - Full 100% bitwise token match: **256 of 256 tokens** for all 4 test prompts.
+   - Mean and maximum logit divergence: `|Δlp| = 0.0000`.
+   - *Corrected 29.09.2026:* this used to say "the HIP kernel in speculative mode works equivalently to Triton". The match does not prove that: under MTP the HIP kernel is almost never called (section 4), so both runs compute attention with the same Triton.
+2. **MTP against no-MTP (HIP):**
+   - Divergences appear at borderline tokens (where the difference between top-1 and top-2 is <0.2 logprob), which is a natural property of speculative decoding because of a different order of addition and verification of candidates.
 
 ---
 
-## 7. Висновки
+## 6. Points not run
 
-*Переписано 29.09.2026.*
+*Numbers corrected 29.09.2026.*
 
-1. **MTP на одному потоці** дає +99% на 300 токенах, +62% на 32k і лише
-   +11% на 125k (HIP без MTP як основа). Спад із контекстом спричиняє
-   увага кроку перевірки (розділ 8), а не сама спекуляція.
-2. **MTP на 2–4 потоках програє** (−3…−44%). Причина — стеля скінні-ядра
-   W4A16: порція не більше 5 токенів на виклик (у `down_proj` — 3), а
-   надлишок іде повторними викликами з повторним читанням ваги. MTP на
-   2 потоках — це 6 токенів на крок, на 4 — 12. Крок MTP росте з
-   41,6 мс (1 потік) до 96,5 (2) і 177 мс (4), тоді як без MTP —
-   з 29,0 до 33,2 і 40,7 мс. Профілі 4 × 300 (ранг 0; абсолютні часи
-   завищені профілювальником, порівнюються лише між собою) показують
-   ріст саме лінійних шарів: `wvSplitK_int4` — 87 мс на крок з MTP
-   (виклики з N=5 і N=3) проти 24 мс без MTP, `Cijk` (hipBLASLt) —
-   18,9 проти 0,5 мс.
-   Це відома з 14.09 причина (`skinny-kernel-token-ceiling`), а не
-   властивість RDNA2.
-3. **HIP-ядро без MTP прибирає ≈70% контекстного члена кроку** — тобто
-   ту частину, яка росте з довжиною контексту і в сумі за генерацію дає
-   квадратичний час (розділ 8): 86,5 → 26,3 мкс на тисячу токенів
-   контексту на крок одного потоку. Наскрізно: +23,4% на 125k × 1,
-   +35,7% на 125k × 2, +16,9% на 32k × 4.
-4. **Під MTP HIP-ядро не працює** (розділ 4). Щоб MTP дістав той самий
-   виграш, HIP-ядро треба навчити приймати `qlen` до 3 (чи до 8, як
-   тривимірний шлях Triton).
-5. **Якість.** Triton+MTP і `new`+MTP збігаються 256/256, але це не
-   перевірка HIP-ядра: під MTP воно майже не викликається.
+**4 × 125 000 with MTP.** The starting cache is 158 blocks against 215–219 without MTP
+(weights and buffers of the draft head). The measured peak of one 125k request with
+MTP is **53 blocks** (`long1`, without MTP - 48), so four requests need
+about 212 blocks, not 188, as stated earlier. `212 > 158`: the maximum is
+2 requests with a margin (two were measured: peak 106). The point was deliberately skipped.
+
+**4 × 125 000 without MTP, Triton.** There is a record in `kv-concurrency.jsonl`
+(`point=long4`, 21:21:36), but it is invalid: four responses returned
+HTTP 200 after 1314.6 s without the `usage` summary ("prompt length None"),
+the preemption counter could not be read, peak 169 blocks of 215. The server
+was cut off by its own 3540 s limit in the middle of the 4 × 125k prefill (about 1700 s by
+a linear estimate from 2 × 125k = 845 s). The point was not measured, rather than
+"did not fit". For HIP without MTP it was deliberately skipped (`SKIP_LONG4=1`).
+
+**Anomaly, not explained:** the first token at point 300 × 2 with MTP is 6.7 and
+6.1 s against 0.8 s without MTP and 0.5 s on one stream with MTP. It does not
+affect decode speed (shared window), but the cause has not
+been found; "prefill ~90–99 tok/s" in section 2 is a consequence of this delay,
+not the prefill speed.
 
 ---
 
-## 8. Час кроку і контекстний член
+## 7. Conclusions
 
-*Додано 29.09.2026.* Час кроку без MTP = потоків / сукупна швидкість
-(один токен на запит за крок). З MTP кроків = чернеток / потоків
-(лічильник `drafts`), крок = спільне вікно декоду / кроків.
+*Rewritten 29.09.2026.*
 
-**Без MTP, мс на крок:**
+1. **MTP on one stream** gives +99% at 300 tokens, +62% at 32k and only
+   +11% at 125k (HIP without MTP as the baseline). The decline with context is caused by
+   the attention of the verification step (section 8), not by speculation itself.
+2. **MTP on 2–4 streams loses** (−3…−44%). The cause is the ceiling of the W4A16
+   skinny kernel: a portion of no more than 5 tokens per call (in `down_proj` - 3), and
+   the excess goes in repeated calls with rereading of the weight. MTP on
+   2 streams is 6 tokens per step, on 4 - 12. The MTP step grows from
+   41.6 ms (1 stream) to 96.5 (2) and 177 ms (4), while without MTP it goes
+   from 29.0 to 33.2 and 40.7 ms. The 4 × 300 profiles (rank 0; absolute times
+   are inflated by the profiler, compared only with each other) show
+   growth specifically of the linear layers: `wvSplitK_int4` - 87 ms per step with MTP
+   (calls with N=5 and N=3) against 24 ms without MTP, `Cijk` (hipBLASLt) -
+   18.9 against 0.5 ms.
+   This is the cause known since 14.09 (`skinny-kernel-token-ceiling`), not
+   a property of RDNA2.
+3. **The HIP kernel without MTP removes ≈70% of the context term of the step** - that is,
+   the part that grows with context length and in total over generation gives
+   quadratic time (section 8): 86.5 → 26.3 µs per thousand context
+   tokens per step of one stream. End to end: +23.4% at 125k × 1,
+   +35.7% at 125k × 2, +16.9% at 32k × 4.
+4. **Under MTP the HIP kernel does not work** (section 4). For MTP to get the same
+   gain, the HIP kernel has to be taught to accept `qlen` up to 3 (or up to 8, like
+   the three-dimensional Triton path).
+5. **Quality.** Triton+MTP and `new`+MTP match 256/256, but this is not a
+   check of the HIP kernel: under MTP it is almost never called.
 
-| потоків | контекст | Triton | HIP |
+---
+
+## 8. Step time and the context term
+
+*Added 29.09.2026.* Step time without MTP = streams / total speed
+(one token per request per step). With MTP the number of steps = drafts / streams
+(the `drafts` counter), step = shared decode window / steps.
+
+**Without MTP, ms per step:**
+
+| streams | context | Triton | HIP |
 |---:|---:|---:|---:|
-| 1 | 300 | 28,99 | 28,95 |
-| 1 | 32 768 | 31,66 | 30,02 |
-| 1 | 125 000 | 39,78 | 32,23 |
-| 2 | 300 | 33,15 | 32,75 |
-| 2 | 125 000 | 54,59 | 40,22 |
-| 4 | 300 | 40,69 | 40,21 |
-| 4 | 32 768 | 51,64 | 44,16 |
+| 1 | 300 | 28.99 | 28.95 |
+| 1 | 32 768 | 31.66 | 30.02 |
+| 1 | 125 000 | 39.78 | 32.23 |
+| 2 | 300 | 33.15 | 32.75 |
+| 2 | 125 000 | 54.59 | 40.22 |
+| 4 | 300 | 40.69 | 40.21 |
+| 4 | 32 768 | 51.64 | 44.16 |
 
-Наклон за контекстом на один потік (різниця 125k і 300 ÷ 124,7 тисячі
-токенів): Triton — **86,5** мкс на тисячу токенів, HIP — **26,3**
-(у 3,3 раза менше). Для двох потоків — 86,0 і 29,9 мкс на тисячу на
-потік, для чотирьох на 32k — 84,4 і 30,5. Сталий член кроку (≈29 мс на
-одному потоці) обидва ядра мають однаковий. Отже, HIP-ядро скорочує саме
-контекстний член; за генерацію N токенів він дає внесок, пропорційний
-N × контекст, тобто квадратичний у довжині діалогу.
+The slope over context for one stream (difference of 125k and 300 ÷ 124.7 thousand
+tokens): Triton - **86.5** µs per thousand tokens, HIP - **26.3**
+(3.3 times less). For two streams - 86.0 and 29.9 µs per thousand per
+stream, for four at 32k - 84.4 and 30.5. The constant term of the step (≈29 ms on
+one stream) is the same for both kernels. So the HIP kernel shortens specifically
+the context term; over a generation of N tokens it gives a contribution proportional
+to N × context, that is, quadratic in the length of the dialogue.
 
-**З MTP (`SPEC_N=2`), один потік:**
+**With MTP (`SPEC_N=2`), one stream:**
 
-| контекст | крок Triton, мс | крок `new`, мс | токенів за крок |
+| context | Triton step, ms | `new` step, ms | tokens per step |
 |---:|---:|---:|---:|
-| 300 | 41,6 | 43,2 | 2,99 |
-| 32 768 | 52,8 | 52,6 | 2,83 |
-| 125 000 | 82,8 | 82,3 | 2,84 |
+| 300 | 41.6 | 43.2 | 2.99 |
+| 32 768 | 52.8 | 52.6 | 2.83 |
+| 125 000 | 82.8 | 82.3 | 2.84 |
 
-Наклон кроку MTP — **330** мкс на тисячу токенів: у 3,8 раза більший,
-ніж у Triton без MTP, і в 12,5 раза більший, ніж у HIP. Прямий замір
-того, яку частку цього наклону дає увага перевірки з 3 токенами запиту,
-ще не зроблено. **Прогноз, не вимір:** якби крок перевірки мав наклон
-HIP-ядра (26 мкс на тисячу), крок MTP на 125k був би ≈45 мс замість 82,8,
-тобто ≈60 ток/с замість 34,4 на одному потоці.
+The slope of the MTP step is **330** µs per thousand tokens: 3.8 times larger
+than that of Triton without MTP, and 12.5 times larger than that of HIP. A direct measurement
+of what share of this slope comes from verification attention with 3 query tokens
+has not been done yet. **A forecast, not a measurement:** if the verification step had the slope
+of the HIP kernel (26 µs per thousand), the MTP step at 125k would be ≈45 ms instead of 82.8,
+that is, ≈60 tok/s instead of 34.4 on one stream.

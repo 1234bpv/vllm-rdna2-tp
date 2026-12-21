@@ -1,96 +1,96 @@
-# Заміряні швидкості
+# Measured speeds
 
-**Заведено:** 18.09.2026, витягом із `project notes` при впорядкуванні.
-**Чинний як історія.** Нетлінне — не вилучати.
+**Created:** 18.09.2026, by extraction from `project notes` during tidying up.
+**Current as history.** Imperishable - do not delete.
 
-⚠️ **Кожне число має дату, і без дати воно непридатне.** Вузьке місце
-рухається, тож замір місячної давнини вже не є основою для порівняння: щоб
-порівнювати, треба переміряти обидві сторони на тому самому стенді того
-самого дня.
+⚠️ **Every number has a date, and without a date it is unusable.** The bottleneck
+moves, so a measurement a month old is no longer a baseline for comparison: to
+compare, one has to re-measure both sides on the same measurement script on the
+same day.
 
-⚠️ **Формат ваг у рядку запуску МОЖЕ брехати.** Єдине надійне свідчення —
+⚠️ **The weight format in the launch line MAY lie.** The only reliable evidence is
 `curl -s http://<server-address>:8100/v1/models | jq -r .data[0].root`.
 
 ---
 
-## Бойова конфігурація, IQ3_S, 08.09.2026
+## Production configuration, IQ3_S, 08.09.2026
 
-`UTIL=0.97`, стенд `tests/util-0.97.sh`, звіт `logs/prefil-iq3s-util097.txt`.
+`UTIL=0.97`, measurement script `tests/util-0.97.sh`, report `logs/prefil-iq3s-util097.txt`.
 
-| Промпт, токенів | Префіл, ток/с | Декод, ток/с |
+| Prompt, tokens | Prefill, tok/s | Decode, tok/s |
 |---|---:|---:|
-| 300 | 247,8 | 25,4 |
-| 2 300 | 446,5 | 25,0 |
-| 5 900 | 491,6 | 24,6 |
-| 19 600 | 417,6 | 23,3 |
+| 300 | 247.8 | 25.4 |
+| 2 300 | 446.5 | 25.0 |
+| 5 900 | 491.6 | 24.6 |
+| 19 600 | 417.6 | 23.3 |
 
-Кеш KV — **673 681 токен**: вікно 262144 вміщається з запасом 2,57×.
+KV cache - **673 681 tokens**: the window 262144 fits with a margin of 2.57×.
 
-**AWQ того самого дня на тому самому стенді:** 656,2 ток/с на 300 і 753,0
-на 2 300; декод 33,8 і 32,7. Тобто **префіл AWQ приблизно в 1,7 раза
-швидший**, і IQ3_S обрано попри це — заради розміру кеша та якості.
+**AWQ on the same day on the same measurement script:** 656.2 tok/s at 300 and 753.0
+at 2 300; decode 33.8 and 32.7. That is, **AWQ prefill is about 1.7 times
+faster**, and IQ3_S was chosen despite this - for the sake of cache size and quality.
 
 ## AWQ, int4 + W4A8, 31.08.2026
 
-⚠️ **Примітка від 04.11.2026:** за записом журналу від 01.09 (`vllm-gfx1030.md`) ці заміри й кеш 379 562 зняті на вагах UD-Q4_K_XL, а не AWQ, вікно 163840. Висновки про формати чинні, абсолютні числа належать UD. Кеш KV двомодальний: для int8 175 542 або 203 337.
+⚠️ **Note of 04.11.2026:** according to the log record of 01.09 (`vllm-gfx1030.md`) these measurements and the cache 379 562 were taken on UD-Q4_K_XL weights, not AWQ, window 163840. The conclusions about formats hold, the absolute numbers belong to UD. The KV cache is bimodal: for int8 175 542 or 203 337.
 
-Обидва добутки уваги цілочисельні.
+Both attention products are integer.
 
-| Промпт | Префіл, ток/с |
+| Prompt | Prefill, tok/s |
 |---|---:|
-| 2,4 тис. | 434,8 |
-| 37 тис. | 336,9 |
-| 74 тис. | 273,4 |
-| 163840 (підгонка) | 187 |
+| 2.4 thousand | 434.8 |
+| 37 thousand | 336.9 |
+| 74 thousand | 273.4 |
+| 163840 (fitting) | 187 |
 
-Декод 25,5 на порожньому контексті, 21,9 при 32 тис. Кеш KV — **379 562
-токени**, запас 2,3×.
+Decode 25.5 on empty context, 21.9 at 32 thousand. KV cache - **379 562
+tokens**, margin 2.3×.
 
-**Той самий день до правок** (int8, добутки у fp16): 162,4 ток/с на 74 тис.
-і 90 за підгонкою на вікні. Отже префіл на довгому промпті прискорено в
-**1,68 раза**.
+**The same day before the edits** (int8, products in fp16): 162.4 tok/s at 74 thousand
+and 90 when fitting to the window. So prefill on a long prompt was sped up by
+**1.68 times**.
 
-## Спекуляція MTP, з 03.09.2026
+## MTP speculation, since 03.09.2026
 
-Декод **41 ток/с** на порожньому контексті проти 25,5 без неї; приймається
-52,9% чернеток; кеш KV 570 230 токенів.
+Decode **41 tok/s** on empty context against 25.5 without it; 52.9% of
+drafts are accepted; KV cache 570 230 tokens.
 
-⚠️ Вада зависання воркера на обриві запиту НЕ виправлена — див.
-`known-defects.md`. Ризик визнано прийнятним, вада лишилася.
+⚠️ The flaw of the worker hang on request abort is NOT fixed - see
+`known-defects.md`. The risk is deemed acceptable, the flaw remained.
 
-## Перевірка-основа, 18.09.2026
+## Baseline check, 18.09.2026
 
-Знімається `tests/baseline-check.sh`, записи — `baseline.jsonl`. Знято до і
-після впорядкування; збіг виводу той самий, тобто поведінка не змінилася.
+Taken by `tests/baseline-check.sh`, records - `baseline.jsonl`. Taken before and
+after tidying up; the output match is the same, that is, behaviour did not change.
 
-| мітка | ваги | вікно | декод, ток/с | збіг виводу |
+| label | weights | window | decode, tok/s | output match |
 |---|---|---:|---:|---|
-| ДО переїзду | AWQ | 262144 | 32,70 | `c5a3dce8a19a5657` |
-| після фази А | AWQ | 262144 | 33,93 | `c5a3dce8a19a5657` |
-| до фази Б | AWQ | 262144 | 32,10 | `c5a3dce8a19a5657` |
-| після фази Б | AWQ | 262144 | 33,35 | `c5a3dce8a19a5657` |
+| BEFORE the move | AWQ | 262144 | 32.70 | `c5a3dce8a19a5657` |
+| after phase A | AWQ | 262144 | 33.93 | `c5a3dce8a19a5657` |
+| before phase B | AWQ | 262144 | 32.10 | `c5a3dce8a19a5657` |
+| after phase B | AWQ | 262144 | 33.35 | `c5a3dce8a19a5657` |
 
-(Два останні рядки дописано 22.09 з `baseline.jsonl`: записи були, таблиця їх
-не показувала. Поля `prylad` у цих чотирьох записах немає — вони старші за
-схему `docs/specs/measurement-schema.md`.)
+(The last two rows were added 22.09 from `baseline.jsonl`: the records existed, the table did not
+show them. These four records have no `prylad` fields - they are older than
+the schema `docs/specs/measurement-schema.md`.)
 
 ---
 
-## Чому int4, а не int8 (21.08 → 31.08)
+## Why int4, not int8 (21.08 → 31.08)
 
-**Вузьке місце агентної роботи — префіл, а не декод.** Промпт Claude Code у
-розробленій сесії доростає до 60 тис. токенів.
+**The bottleneck of agent work is prefill, not decode.** The Claude Code prompt in
+a developed session grows to 60 thousand tokens.
 
-21.08 саме через це обрали int8: int4 був тоді вдвічі повільніший на такій
-довжині (~110 проти 221 ток/с). **31.08 ця підстава зникла.** Після
-переходу обох добутків уваги на цілі числа (Q·K через W4A8, P·V через
-квантизацію P по рядку) шляхи зійшлися: на 74 тис. токенів int4 дає
-273,4 ток/с, int8 — 270,5.
+On 21.08 int8 was chosen precisely for this reason: int4 was then twice slower at such a
+length (~110 against 221 tok/s). **On 31.08 this reason disappeared.** After
+moving both attention products to integers (Q·K via W4A8, P·V via
+quantization of P per row) the paths converged: at 74 thousand tokens int4 gives
+273.4 tok/s, int8 - 270.5.
 
-Швидкість однакова, тож обрано int4: він дає майже вдвічі більший кеш
-(379 562 токени проти 203 337) і робить можливим вікно 262144.
+The speed is the same, so int4 was chosen: it gives an almost twice larger cache
+(379 562 tokens against 203 337) and makes the window 262144 possible.
 
-⚠️ Ціна — якість: на стенді 9B перплексія int4 5,965 проти 5,940 у int8,
-близько 0,4%. На 27B не міряно. Якщо якість важливіша —
-`KV=int8_per_token_head` у `run-int4-mtp.sh`, швидкість буде практично та
-сама.
+⚠️ The price is quality: on the 9B measurement script int4 perplexity is 5.965 against 5.940 for int8,
+about 0.4%. Not measured on 27B. If quality matters more -
+`KV=int8_per_token_head` in `run-int4-mtp.sh`, the speed will be practically the
+same.

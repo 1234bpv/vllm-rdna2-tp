@@ -1,41 +1,41 @@
-# Запуски ядер на кроці декоду в шарах GDN
+# Kernel launches per decode step in the GDN layers
 
-Звіт підагента `agy` (gemini-3.7-flash-high) від 02.09.2026.
-⚠️ Твердження підагента НЕ перевірені заміром — це карта для подальшої роботи,
-а не результат. Ключове, що варто перевірити першим: чи справді крок декоду
-упирається в запуски, адже лінійні шари вже на 84% смуги пам'яті.
+Report of the `agy` subagent (gemini-3.7-flash-high) of 02.09.2026.
+⚠️ The subagent's claims are NOT verified by measurement — this is a map for further work,
+not a result. The key thing to check first: whether the decode step really
+is limited by launches, given that the linear layers are already at 84% of memory bandwidth.
 
-Ось детальний звіт за результатами аналізу кодової бази `~/vllm`.
+Here is a detailed report on the results of the analysis of the `~/vllm` codebase.
 
 ---
 
-### 1. Перелік запусків на один крок декоду одного GDN-шару (шлях: 1 токен, стан у кеші)
+### 1. List of launches per decode step of one GDN layer (path: 1 token, state cached)
 
-На платформі ROCm для архітектури RDNA2 (gfx1030) обробка одного декод-токена в шарі GDN (`Qwen3NextDecoderLayer.forward`) проходить через `QwenGatedDeltaNetAttention`. 
-Оскільки на gfx1030 AITER недоступний (`_aiter_ops.py:2007-2010`), `forward_hip` (`qwen_gdn_linear_attn.py:841-875`) перенаправляє виконання у `forward_cuda` (`qwen_gdn_linear_attn.py:877-951`).
+On the ROCm platform for the RDNA2 architecture (gfx1030), processing of one decode token in a GDN layer (`Qwen3NextDecoderLayer.forward`) goes through `QwenGatedDeltaNetAttention`.
+Since AITER is unavailable on gfx1030 (`_aiter_ops.py:2007-2010`), `forward_hip` (`qwen_gdn_linear_attn.py:841-875`) redirects execution to `forward_cuda` (`qwen_gdn_linear_attn.py:877-951`).
 
-Послідовність усіх окремих операцій, що дають запуск ядер (GPU kernel launch):
+The sequence of all separate operations that produce a kernel launch (GPU kernel launch):
 
-#### Блок 0: Нормалізація перед увагою (рівень шару декодера)
-1. **ATen / Custom Kernel**: `input_layernorm` — `qwen3_next.py:533`, викликає `Qwen3_5RMSNorm` / `fused_add_rms_norm` (`layernorm.py:157-161`).
+#### Block 0: Normalization before attention (decoder layer level)
+1. **ATen / Custom Kernel**: `input_layernorm` — `qwen3_next.py:533`, calls `Qwen3_5RMSNorm` / `fused_add_rms_norm` (`layernorm.py:157-161`).
 
-#### Блок 1: Вхідні лінійні проекції та підготовка тензорів
-2. **ATen (GEMM / rocBLAS)**: `self.in_proj_qkvz(hidden_states)` — `qwen_gdn_linear_attn.py:891`. Проекція для Q, K, V та Z.
-3. **ATen (GEMM / rocBLAS)**: `self.in_proj_ba(hidden_states)` — `qwen_gdn_linear_attn.py:892`. Проекція для $\beta$ та $\alpha$.
-4. **ATen (zero_ / memset)**: `core_attn_out = torch.zeros(...)` — `qwen_gdn_linear_attn.py:936-940`. Ініціалізація вихідного буфера уваги.
-5. **ATen (copy_)**: `b.contiguous()` — `qwen_gdn_linear_attn.py:944`. Викликається для результату `ba.chunk(2, dim=-1)` (`qwen_gdn_linear_attn.py:607`), бо зріз по останньому виміру не є неперервним.
-6. **ATen (copy_)**: `a.contiguous()` — `qwen_gdn_linear_attn.py:945`. Аналогічно копіює зріз $\alpha$ в неперервний буфер.
+#### Block 1: Input linear projections and tensor preparation
+2. **ATen (GEMM / rocBLAS)**: `self.in_proj_qkvz(hidden_states)` — `qwen_gdn_linear_attn.py:891`. Projection for Q, K, V and Z.
+3. **ATen (GEMM / rocBLAS)**: `self.in_proj_ba(hidden_states)` — `qwen_gdn_linear_attn.py:892`. Projection for $\beta$ and $\alpha$.
+4. **ATen (zero_ / memset)**: `core_attn_out = torch.zeros(...)` — `qwen_gdn_linear_attn.py:936-940`. Initialization of the attention output buffer.
+5. **ATen (copy_)**: `b.contiguous()` — `qwen_gdn_linear_attn.py:944`. Called for the result of `ba.chunk(2, dim=-1)` (`qwen_gdn_linear_attn.py:607`), because a slice along the last dimension is not contiguous.
+6. **ATen (copy_)**: `a.contiguous()` — `qwen_gdn_linear_attn.py:945`. Likewise copies the $\alpha$ slice into a contiguous buffer.
 
-#### Блок 2: Ядро уваги GDN (всередині `qwen_gdn_attention_core`)
-Залежно від активного режиму декоду (штатний пакетний декод чи блочний декод через `VLLM_ROCM_GDN_DECODE_VIA_CHUNK`):
+#### Block 2: GDN attention kernel (inside `qwen_gdn_attention_core`)
+Depending on the active decode mode (the regular packed decode or chunked decode through `VLLM_ROCM_GDN_DECODE_VIA_CHUNK`):
 
-* **Варіант А: Штатний пакетний декод** (`qwen_gdn_linear_attn.py:1272-1288, 1717-1773`):
-  7. **Triton Kernel**: `_causal_conv1d_update_kernel` — `causal_conv1d.py:1232`. Оновлює стан згортки `conv_state` і застосовує SiLU-активацію для 1 токена.
-  8. **Triton Kernel**: `fused_recurrent_gated_delta_rule_packed_decode_kernel` — `fused_recurrent.py:456`. Оновлює рекурентний матричний стан $S_t$ (SSM cache) і обчислює вихід уваги з упакованого QKV-буфера.
+* **Variant A: Regular packed decode** (`qwen_gdn_linear_attn.py:1272-1288, 1717-1773`):
+  7. **Triton Kernel**: `_causal_conv1d_update_kernel` — `causal_conv1d.py:1232`. Updates the convolution state `conv_state` and applies the SiLU activation for 1 token.
+  8. **Triton Kernel**: `fused_recurrent_gated_delta_rule_packed_decode_kernel` — `fused_recurrent.py:456`. Updates the recurrent matrix state $S_t$ (SSM cache) and computes the attention output from the packed QKV buffer.
 
-* **Варіант Б: Блочний декод `VLLM_ROCM_GDN_DECODE_VIA_CHUNK=1`** (`qwen_gdn_linear_attn.py:1370-1398, 1563-1612`):
+* **Variant B: Chunked decode `VLLM_ROCM_GDN_DECODE_VIA_CHUNK=1`** (`qwen_gdn_linear_attn.py:1370-1398, 1563-1612`):
   7. **ATen (fill_)**: `has_init_decode = torch.ones(...)` — `qwen_gdn_linear_attn.py:1378`.
-  8–9. **ATen / Triton**: `causal_conv1d_fn` — `qwen_gdn_linear_attn.py:1384-1398` (транспонування + ядро префіл-згортки + транспонування).
+  8–9. **ATen / Triton**: `causal_conv1d_fn` — `qwen_gdn_linear_attn.py:1384-1398` (transpose + prefill convolution kernel + transpose).
   10. **Triton Kernel**: `_fused_post_conv_kernel` — `fused_gdn_prefill_post_conv.py:20`.
   11. **ATen (index_select)**: `initial_state = ssm_state[decode_state_indices]` — `qwen_gdn_linear_attn.py:1594`.
   12. **Triton Kernel**: `chunk_local_cumsum` — `chunk.py:37`, `cumsum.py:130`.
@@ -47,129 +47,129 @@
   18. **ATen (index_copy_)**: `ssm_state[decode_state_indices] = ...` — `qwen_gdn_linear_attn.py:1612`.
   19. **ATen (copy_)**: `core_attn_out[:num_actual_tokens] = ...` — `qwen_gdn_linear_attn.py:1649`.
 
-* **Варіант В: Непакетний рекурентний шлях** (`enable_packed_recurrent_decode=0`, `qwen_gdn_linear_attn.py:1401-1649`):
+* **Variant C: Unpacked recurrent path** (`enable_packed_recurrent_decode=0`, `qwen_gdn_linear_attn.py:1401-1649`):
   7. **Triton Kernel**: `_causal_conv1d_update_kernel` — `causal_conv1d.py:1232`.
-  8. **ATen (cat / copy_)**: `torch.cat([query..., key..., value...])` у `rearrange_mixed_qkv` — `qwen_gdn_linear_attn.py:799-801`.
-  9–13. **ATen (copy_)**: 5 викликів `.contiguous()` для `a, b, q, k, v` у `fused_sigmoid_gating_delta_rule_update` — `fused_sigmoid_gating.py:244-251`.
+  8. **ATen (cat / copy_)**: `torch.cat([query..., key..., value...])` in `rearrange_mixed_qkv` — `qwen_gdn_linear_attn.py:799-801`.
+  9–13. **ATen (copy_)**: 5 calls of `.contiguous()` for `a, b, q, k, v` in `fused_sigmoid_gating_delta_rule_update` — `fused_sigmoid_gating.py:244-251`.
   14. **Triton Kernel**: `fused_sigmoid_gating_delta_rule_update_kernel` — `fused_sigmoid_gating.py:242`.
   15. **ATen (copy_)**: `core_attn_out[...] = ...` — `qwen_gdn_linear_attn.py:1649`.
 
-#### Блок 3: Вихідне нормування та проекція
-(Номери нижче наведено для Варіанта А / Варіанта Б):
-* **Triton Kernel**: `layer_norm_fwd` (`RMSNormGated`) — `layernorm_guard.py:287`, викликається через `_output_projection` (`qwen_gdn_linear_attn.py:835`). Обчислює RMSNorm над виходом уваги з SiLU-гейтингом від вектора $Z$.
-* **ATen (GEMM / rocBLAS)**: `self.out_proj` — `qwen_gdn_linear_attn.py:838`. Лінійна проекція виходу уваги (+ All-Reduce при TP > 1).
+#### Block 3: Output normalization and projection
+(The numbers below are given for Variant A / Variant B):
+* **Triton Kernel**: `layer_norm_fwd` (`RMSNormGated`) — `layernorm_guard.py:287`, called through `_output_projection` (`qwen_gdn_linear_attn.py:835`). Computes RMSNorm over the attention output with SiLU gating by the vector $Z$.
+* **ATen (GEMM / rocBLAS)**: `self.out_proj` — `qwen_gdn_linear_attn.py:838`. Linear projection of the attention output (+ All-Reduce when TP > 1).
 
-#### Блок 4: Нормалізація та MLP шару декодера
+#### Block 4: Normalization and MLP of the decoder layer
 * **ATen / Custom Kernel**: `post_attention_layernorm` — `qwen3_next.py:573`.
 * **ATen (GEMM / rocBLAS)**: `mlp.gate_up_proj` — `qwen2_moe.py:65`.
 * **Triton / Custom Kernel**: `silu_and_mul` — `qwen2_moe.py:72`.
-* **ATen (GEMM / rocBLAS)**: `mlp.down_proj` — `qwen2_moe.py:73` (+ All-Reduce при TP > 1).
+* **ATen (GEMM / rocBLAS)**: `mlp.down_proj` — `qwen2_moe.py:73` (+ All-Reduce when TP > 1).
 
 ---
 
-### 2. Кількість запусків на шар і на всю модель
+### 2. Number of launches per layer and for the whole model
 
-У моделі Qwen3.5-27B всього **64 шари**:
-* **48 GDN-шарів** (`layer_idx % 4 != 0`, `qwen3_5.py:255`).
-* **16 шарів повної уваги** (`layer_idx % 4 == 0`).
+The Qwen3.5-27B model has **64 layers** in total:
+* **48 GDN layers** (`layer_idx % 4 != 0`, `qwen3_5.py:255`).
+* **16 full-attention layers** (`layer_idx % 4 == 0`).
 
-Розрахунок запусків для одного кроку декоду:
+Calculation of launches for one decode step:
 
-| Складова кроку | Запусків на шар (Варіант А: штатний пакетний) | Запусків на шар (Варіант Б: `DECODE_VIA_CHUNK=1`) | Запусків на шар (Варіант В: розпакований) |
+| Step component | Launches per layer (Variant A: regular packed) | Launches per layer (Variant B: `DECODE_VIA_CHUNK=1`) | Launches per layer (Variant C: unpacked) |
 | :--- | :---: | :---: | :---: |
-| **Увага GDN (лінійні + ядра + копії)** | 8 | 19–21 | 14–16 |
-| **Норми та MLP декодерного шару** | 5 | 5 | 5 |
-| **Всього на один GDN-шар** | **13–14** | **24–26** | **19–21** |
-| **48 GDN-шарів (разом)** | **~624–672** | **~1152–1248** | **~912–1008** |
-| **16 Full-Attention шарів (~12 запусків/шар)** | ~192 | ~192 | ~192 |
-| **Ембединг, кінцевий RMSNorm, LM Head, семплер** | ~20–30 | ~20–30 | ~20–30 |
-| **Загалом на крок декоду моделі** | **~850–900** | **~1360–1470** (до **~1650** з дрібними алокаціями/зрізами) | **~1120–1230** |
+| **GDN attention (linear + kernels + copies)** | 8 | 19–21 | 14–16 |
+| **Norms and MLP of the decoder layer** | 5 | 5 | 5 |
+| **Total per GDN layer** | **13–14** | **24–26** | **19–21** |
+| **48 GDN layers (together)** | **~624–672** | **~1152–1248** | **~912–1008** |
+| **16 Full-Attention layers (~12 launches/layer)** | ~192 | ~192 | ~192 |
+| **Embeddings, final RMSNorm, LM Head, sampler** | ~20–30 | ~20–30 | ~20–30 |
+| **Total per model decode step** | **~850–900** | **~1360–1470** (up to **~1650** with small allocations/slices) | **~1120–1230** |
 
 > [!NOTE]
-> Число **~1650 запусків ядер** точно відповідає випадку, коли увімкнено блочний декод `VLLM_ROCM_GDN_DECODE_VIA_CHUNK=1` (який додає по 11 дрібних ядер на кожен із 48 GDN-шарів) разом із супутніми non-contiguous копіями та комунікаційними ядрами All-Reduce.
+> The number **~1650 kernel launches** corresponds exactly to the case when chunked decode `VLLM_ROCM_GDN_DECODE_VIA_CHUNK=1` is enabled (which adds 11 small kernels to each of the 48 GDN layers), together with the accompanying non-contiguous copies and All-Reduce communication kernels.
 
 ---
 
-### 3. Що з цього дрібне й зливається (можливості оптимізації)
+### 3. What of this is small and can be fused (speed-up opportunities)
 
-1. **Злиття виділення та contiguous-копій $b, a$ і обнулення виходу**
-   * **Рядки**: `qwen_gdn_linear_attn.py:936-945`.
-   * **Що відбувається**: виклик `torch.zeros(...)` ініціалізує буфер, а `b.contiguous()` та `a.contiguous()` виконують два окремих ядра D2D-копіювання для усунення strided-розриву після `ba.chunk(2)`.
-   * **Що зливається**: передавати страйди або зчитувати `ba` безпосередньо у ядрі уваги; виділяти `torch.empty` замість `torch.zeros`, оскільки ядро уваги повністю перезаписує вихід.
-   * **Економія**: **3 запуски на шар** (144 запуски на 48 GDN-шарів).
-   * **Арифметика**: **100% без змін** (біт-у-біт).
+1. **Fusing the allocation and contiguous copies of $b, a$ and the zeroing of the output**
+   * **Lines**: `qwen_gdn_linear_attn.py:936-945`.
+   * **What happens**: the `torch.zeros(...)` call initializes the buffer, while `b.contiguous()` and `a.contiguous()` run two separate D2D copy kernels to remove the strided discontinuity after `ba.chunk(2)`.
+   * **What gets fused**: pass the strides or read `ba` directly in the attention kernel; allocate `torch.empty` instead of `torch.zeros`, since the attention kernel fully overwrites the output.
+   * **Savings**: **3 launches per layer** (144 launches over 48 GDN layers).
+   * **Arithmetic**: **100% unchanged** (bit for bit).
 
-2. **Злиття оновлення 1D-згортки та рекурентного оновлення уваги (Conv1D + Recurrent Decode)**
-   * **Рядки**: `qwen_gdn_linear_attn.py:1751-1772` (`causal_conv1d_update` $\to$ `fused_recurrent_gated_delta_rule_packed_decode`).
-   * **Що відбувається**: для $T=1$ проміжний результат `mixed_qkv_non_spec` записується ядром згортки у VRAM, а потім негайно зчитується наступним ядром рекурентної уваги.
-   * **Що зливається**: об'єднання `causal_conv1d_update` безпосередньо в Triton-ядро декоду (зчитування `conv_state`, обчислення згортки в регістрах/LDS, запис нового `conv_state` і перехід до оновлення $S_t$).
-   * **Економія**: **1 запуск на шар** (48 запусків на модель) + економія смуги пам'яті на проміжному тензорі.
-   * **Арифметика**: **100% без змін**.
+2. **Fusing the 1D convolution update and the recurrent attention update (Conv1D + Recurrent Decode)**
+   * **Lines**: `qwen_gdn_linear_attn.py:1751-1772` (`causal_conv1d_update` $\to$ `fused_recurrent_gated_delta_rule_packed_decode`).
+   * **What happens**: for $T=1$ the intermediate result `mixed_qkv_non_spec` is written to VRAM by the convolution kernel and then immediately read by the next recurrent attention kernel.
+   * **What gets fused**: merging `causal_conv1d_update` directly into the Triton decode kernel (reading `conv_state`, computing the convolution in registers/LDS, writing the new `conv_state` and moving on to the update of $S_t$).
+   * **Savings**: **1 launch per layer** (48 launches per model) + savings of memory bandwidth on the intermediate tensor.
+   * **Arithmetic**: **100% unchanged**.
 
-3. **Злиття виходу рекурентної уваги з `RMSNormGated`**
-   * **Рядки**: `qwen_gdn_linear_attn.py:835`, `layernorm_guard.py:287-298`.
-   * **Що відбувається**: ядро уваги пише ненормований вектор `core_attn_out` у глобальну пам'ять $\to$ окреме Triton-ядро `layer_norm_fwd` зчитує `core_attn_out` та `z`, рахує RMSNorm + SiLU gating.
-   * **Що зливається**: нормалізація та гейтинг на векторі $Z$ виконуються на виході рекурентного ядра перед записом у глобальну пам'ять (аналогічно до підходу в `fused_gdn_decode_kernel.cu`).
-   * **Економія**: **1 запуск на шар** (48 запусків на модель).
-   * **Арифметика**: **100% без змін**.
+3. **Fusing the recurrent attention output with `RMSNormGated`**
+   * **Lines**: `qwen_gdn_linear_attn.py:835`, `layernorm_guard.py:287-298`.
+   * **What happens**: the attention kernel writes the unnormalized vector `core_attn_out` to global memory $\to$ a separate Triton kernel `layer_norm_fwd` reads `core_attn_out` and `z`, computes RMSNorm + SiLU gating.
+   * **What gets fused**: normalization and gating on the vector $Z$ are performed at the output of the recurrent kernel before writing to global memory (similar to the approach in `fused_gdn_decode_kernel.cu`).
+   * **Savings**: **1 launch per layer** (48 launches per model).
+   * **Arithmetic**: **100% unchanged**.
 
-4. **Усунення ланцюжка `torch.split` / `torch.cat` / `.contiguous()` у розпакованому шляху**
-   * **Рядки**: `qwen_gdn_linear_attn.py:797-809`, `fused_sigmoid_gating.py:244-251`.
-   * **Що відбувається**: розбиття упакованого QKV на 3 частини, зшивання їх через `torch.cat` в один буфер і наступні 5 викликів `.contiguous()`.
-   * **Що зливається**: використання повністю упакованого формату (як у `fused_recurrent_gated_delta_rule_packed_decode`).
-   * **Економія**: **6–7 запусків на шар** (~288–336 запусків на модель).
-   * **Арифметика**: **100% без змін**.
+4. **Removing the `torch.split` / `torch.cat` / `.contiguous()` chain in the unpacked path**
+   * **Lines**: `qwen_gdn_linear_attn.py:797-809`, `fused_sigmoid_gating.py:244-251`.
+   * **What happens**: splitting the packed QKV into 3 parts, stitching them through `torch.cat` into one buffer and then 5 calls of `.contiguous()`.
+   * **What gets fused**: use of the fully packed format (as in `fused_recurrent_gated_delta_rule_packed_decode`).
+   * **Savings**: **6–7 launches per layer** (~288–336 launches per model).
+   * **Arithmetic**: **100% unchanged**.
 
-5. **Відмова від блочних ядер `chunk_*` на кроці декоду ($T=1$)**
-   * **Рядки**: `qwen_gdn_linear_attn.py:1563-1612`, `chunk.py:37-82`.
-   * **Що відбувається**: запуск 6 окремих Triton-ядер (`chunk_local_cumsum`, `chunk_scaled_dot_kkt_fwd`, `solve_tril`, `recompute_w_u_fwd`, `chunk_gated_delta_rule_fwd_h`, `chunk_fwd_o`) та 5 операцій копіювання/індексації замість одного рекурентного кроку.
-   * **Що зливається**: усунення розходження в арифметиці між покроковим рекурентним ядром та блочним ядром (шляхом узгодження накопичувача FP32 та порядку операцій) з переведенням декоду на єдине покрокове рекурентне ядро.
-   * **Економія**: **9–11 запусків на шар** (432–528 запусків на модель).
+5. **Dropping the chunked `chunk_*` kernels on the decode step ($T=1$)**
+   * **Lines**: `qwen_gdn_linear_attn.py:1563-1612`, `chunk.py:37-82`.
+   * **What happens**: launch of 6 separate Triton kernels (`chunk_local_cumsum`, `chunk_scaled_dot_kkt_fwd`, `solve_tril`, `recompute_w_u_fwd`, `chunk_gated_delta_rule_fwd_h`, `chunk_fwd_o`) and 5 copy/indexing operations instead of one recurrent step.
+   * **What gets fused**: removing the arithmetic divergence between the step-by-step recurrent kernel and the chunked kernel (by matching the FP32 accumulator and the order of operations) and moving decode to the single step-by-step recurrent kernel.
+   * **Savings**: **9–11 launches per layer** (432–528 launches per model).
 
 ---
 
-### 4. Чи є вже готові злиті шляхи
+### 4. Are there ready-made fused paths already
 
-У кодовій базі вже реалізовано кілька злитих варіантів, але більшість із них не діють на gfx1030 для Qwen3.5:
+Several fused variants are already implemented in the codebase, but most of them do not take effect on gfx1030 for Qwen3.5:
 
 1. **`fused_recurrent_gated_delta_rule_packed_decode`** (`fused_recurrent.py:343-480`)
-   * **Статус**: **Працює на Triton/ROCm**. Зливає роботу з упакованим `mixed_qkv` без розділення на $q, k, v$. Вмикається прапорцем `envs.VLLM_ENABLE_FLA_PACKED_RECURRENT_DECODE` (`qwen_gdn_linear_attn.py:491-493`).
+   * **Status**: **Works on Triton/ROCm**. Fuses work with the packed `mixed_qkv` without splitting into $q, k, v$. Enabled by the flag `envs.VLLM_ENABLE_FLA_PACKED_RECURRENT_DECODE` (`qwen_gdn_linear_attn.py:491-493`).
 
 2. **`fused_gdn_decode_kernel.cu` / `qwen_gdn_attention_core_fused_norm_packed`** (`fused_gdn_decode_kernel.cu:1`, `qwen_gdn_linear_attn.py:894-912, 1856-1885`)
-   * **Статус**: **Недоступно на ROCm**. Повністю монолітне C++/CUDA ядро (згортка + рекурентна увага + RMSNormGated в 1 запуск). Заблоковане перевіркою `current_platform.has_device_capability(80)` та відсутністю компіляції під HIP (`qwen_gdn_linear_attn.py:526, 534`).
+   * **Status**: **Unavailable on ROCm**. A fully monolithic C++/CUDA kernel (convolution + recurrent attention + RMSNormGated in 1 launch). Blocked by the `current_platform.has_device_capability(80)` check and the absence of compilation for HIP (`qwen_gdn_linear_attn.py:526, 534`).
 
-3. **AITER Triton декод ядра (`gdn_aiter_fused_*`)** (`qwen_gdn_linear_attn.py:81-88, 1677-1715`)
-   * **Статус**: **Недоступно на RDNA2 gfx1030**. Призначено лише для CDNA (gfx9) або RDNA4 (gfx12) (`_aiter_ops.py:1803-1814, 2007-2010`) та вимагає перемежованого GQA-лейауту Qwen3-Next (`qwen_gdn_linear_attn.py:1220`), тоді як Qwen3.5 має неперемежований лейаут.
+3. **AITER Triton decode kernels (`gdn_aiter_fused_*`)** (`qwen_gdn_linear_attn.py:81-88, 1677-1715`)
+   * **Status**: **Unavailable on RDNA2 gfx1030**. Intended only for CDNA (gfx9) or RDNA4 (gfx12) (`_aiter_ops.py:1803-1814, 2007-2010`) and requires the interleaved GQA layout of Qwen3-Next (`qwen_gdn_linear_attn.py:1220`), whereas Qwen3.5 has a non-interleaved layout.
 
 4. **`fused_post_conv_prep`** (`fused_gdn_prefill_post_conv.py:20`)
-   * **Статус**: Готове Triton-ядро під префіл (`split -> rearrange -> contiguous*3 -> l2norm*2 -> gating`), але на декоді викликається тільки якщо увімкнено `VLLM_ROCM_GDN_DECODE_VIA_CHUNK=1` (`qwen_gdn_linear_attn.py:1582`).
+   * **Status**: A ready Triton kernel for prefill (`split -> rearrange -> contiguous*3 -> l2norm*2 -> gating`), but on decode it is called only if `VLLM_ROCM_GDN_DECODE_VIA_CHUNK=1` is enabled (`qwen_gdn_linear_attn.py:1582`).
 
-5. **Злиття проекцій у чекпоінті (`in_proj_qkvz`, `in_proj_ba`)** (`qwen3_5.py:220-227, 307-308`)
-   * **Статус**: **Працює**. Зливає 6 окремих лінійних проекцій у 2 GEMM-виклики.
-
----
-
-### 5. Чи заважає `torch.compile` (чи може Inductor злити це автоматично)
-
-**Ні, `torch.compile` НЕ може злити ці операції автоматично.** Ручне злиття є абсолютно критичним і необхідним.
-
-Причини в коді:
-1. **Непрозорий Custom Op**: увага GDN зареєстрована у диспетчері PyTorch через `direct_register_custom_op` (`qwen_gdn_linear_attn.py:2033-2038`) з абстрактною заглушкою `gdn_attention_core_fake` (`qwen_gdn_linear_attn.py:2021-2030`).
-2. **Межа графа (Graph Boundary)**: Torch Dynamo трасує лише зовнішню оболонку `Qwen3_5Model` (`qwen3_5.py:207`), де `torch.ops.vllm.qwen_gdn_attention_core` розглядається як «чорна скринька». Тіло функції `_forward_core` (`qwen_gdn_linear_attn.py:1246`) виконується у звичайному режимі **PyTorch Eager**.
-3. **Блокування компіляції Triton-ядер**: `chunk_gated_delta_rule` має прямий декоратор `@torch.compiler.disable` (`chunk.py:137`).
-4. **Виклик Triton поза Inductor**: виклики `RMSNormGated` напряму викликають `@triton.jit` ядро `layer_norm_fwd` (`layernorm_guard.py:287`). PyTorch Inductor не вміє інлайнити чи зливати рукописні Triton-ядра з сусідніми ATen-операціями.
-
-Отже, жодна проміжна операція всередині `qwen_gdn_attention_core` не бачиться компілятором Inductor, і всі ланцюжки `contiguous()`, `zeros()`, `causal_conv1d_update` та рекурентної уваги виконуються як окремі дрібні GPU-ядра.
+5. **Fusion of projections in the checkpoint (`in_proj_qkvz`, `in_proj_ba`)** (`qwen3_5.py:220-227, 307-308`)
+   * **Status**: **Works**. Fuses 6 separate linear projections into 2 GEMM calls.
 
 ---
 
-### Чого не встановити читанням і що для цього треба запустити
+### 5. Does `torch.compile` get in the way (can Inductor fuse this automatically)
 
-1. **Точний активний стан середовища під час заміру**: чи було встановлено змінну `VLLM_ROCM_GDN_DECODE_VIA_CHUNK=1` під час профілювання (що дає ~1650 запусків), чи замір проводився на стандартному `packed_decode`.
-   * *Що запустити*: одноразовий запуск без GPU або перевірка логів vLLM: `logger.info_once("GDN decode kernel...")` та стан `envs.VLLM_ROCM_GDN_DECODE_VIA_CHUNK`.
-2. **Точний профіль затримок кожного дрібного ядра**: який саме відсоток від 40 мс кроку декоду займає латентність диспетчеризації HIP API (launch latency ~3–5 мкс на ядро) порівняно з часом виконання самого коду на Compute Units.
-   * *Що запустити (після звільнення карт)*: `rocprof --hip-trace --stats` або вбудований PyTorch Profiler на 10 кроках генерації декоду.
-3. **Причина розходження точності FP32/BF16 між `fused_recurrent` і `chunk` на RDNA2**: чому саме покроковий шлях давав 10.6% розходження токенів (про що йдеться у коментарі від 29.08 на `qwen_gdn_linear_attn.py:1567`).
-   * *Що запустити (після звільнення карт)*: порівняльний тест виходів тензорів $S_t$ між `fused_recurrent_gated_delta_rule_packed_decode` та `chunk_gated_delta_rule` на синтетичних входах для ізоляції помилки накопичення в інструкціях `v_fma_f32`.
+**No, `torch.compile` CANNOT fuse these operations automatically.** Manual fusion is absolutely critical and necessary.
+
+Reasons in the code:
+1. **Opaque Custom Op**: GDN attention is registered in the PyTorch dispatcher through `direct_register_custom_op` (`qwen_gdn_linear_attn.py:2033-2038`) with the abstract stub `gdn_attention_core_fake` (`qwen_gdn_linear_attn.py:2021-2030`).
+2. **Graph Boundary**: Torch Dynamo traces only the outer shell `Qwen3_5Model` (`qwen3_5.py:207`), where `torch.ops.vllm.qwen_gdn_attention_core` is treated as a "black box". The body of the function `_forward_core` (`qwen_gdn_linear_attn.py:1246`) runs in the regular **PyTorch Eager** mode.
+3. **Compilation of Triton kernels is blocked**: `chunk_gated_delta_rule` has a direct `@torch.compiler.disable` decorator (`chunk.py:137`).
+4. **Triton calls outside Inductor**: the `RMSNormGated` calls invoke the `@triton.jit` kernel `layer_norm_fwd` directly (`layernorm_guard.py:287`). PyTorch Inductor cannot inline or fuse hand-written Triton kernels with neighbouring ATen operations.
+
+So no intermediate operation inside `qwen_gdn_attention_core` is seen by the Inductor compiler, and all the chains of `contiguous()`, `zeros()`, `causal_conv1d_update` and recurrent attention run as separate small GPU kernels.
+
+---
+
+### What cannot be established by reading and what has to be run for that
+
+1. **The exact active state of the environment during the measurement**: whether the variable `VLLM_ROCM_GDN_DECODE_VIA_CHUNK=1` was set during profiling (which gives ~1650 launches), or the measurement was done on the standard `packed_decode`.
+   * *What to run*: a one-off run without a GPU or a check of the vLLM logs: `logger.info_once("GDN decode kernel...")` and the state of `envs.VLLM_ROCM_GDN_DECODE_VIA_CHUNK`.
+2. **The exact latency profile of each small kernel**: what share of the 40 ms decode step is taken by HIP API dispatch latency (launch latency ~3–5 µs per kernel) compared with the execution time of the code itself on the Compute Units.
+   * *What to run (after the cards are free)*: `rocprof --hip-trace --stats` or the built-in PyTorch Profiler over 10 decode generation steps.
+3. **The cause of the FP32/BF16 accuracy divergence between `fused_recurrent` and `chunk` on RDNA2**: why exactly the step-by-step path gave a 10.6% token divergence (which the comment of 29.08 at `qwen_gdn_linear_attn.py:1567` refers to).
+   * *What to run (after the cards are free)*: a comparison test of the $S_t$ tensor outputs between `fused_recurrent_gated_delta_rule_packed_decode` and `chunk_gated_delta_rule` on synthetic inputs to isolate the accumulation error in the `v_fma_f32` instructions.
 
 [exited with code 0]
