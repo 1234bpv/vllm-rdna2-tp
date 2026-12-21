@@ -13,10 +13,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
-- The patch, the copies in `src/` and the working notes in `docs/notes/` are in English. In the code only comments and messages changed; the numbers in the notes are unchanged.
+- The patch, the copies in `src/` and the working notes in `docs/notes/` are in English. In the code of the patch, comments, message strings and the spelling of 47 identifiers that contained Cyrillic letters changed. The numbers in the notes are unchanged; long dashes and arrows became ASCII.
+- `results/make_tables.py` prints `-` instead of a long dash in empty table cells.
 - `docs/RELATED_WORK.md` covers papers and engines next to the public projects. `docs/ARCHITECTURE.md` names the cause of the MTP divergence: the PyTorch generator on HIP splits the sequence by the number of compute units, so different cards draw different values from the same seed.
 - The messages and comments of the standalone kernels in `kernels/` are in English; the GPU test that reads the verdicts matches the new strings. The error texts in `results/kv-concurrency.jsonl` are translated; keys and numbers are unchanged.
-- The prompts in `bench/needle.py`, `bench/compat-prompts.py` and `bench/moe-speed2.py` are in English. The measurements in `results/` were taken with the earlier Ukrainian prompts, and the length in tokens is now different. The `needle_hits` limit of the GPU server check has to be confirmed again on the cards.
+- The prompts in `bench/needle.py`, `bench/compat-prompts.py` and `bench/moe-speed2.py` are in English. The measurements in `results/` were taken with the earlier Ukrainian prompts, and the length in tokens is now different. The `needle_hits` limit of the GPU server check has to be confirmed again on the cards, and `--ctx` in that check adjusted: it counts characters, and the English filler probably gives fewer tokens than the 11,636 of the recorded run.
 
 ### Removed
 

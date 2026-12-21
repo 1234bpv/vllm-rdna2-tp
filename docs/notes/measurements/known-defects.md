@@ -434,7 +434,7 @@ The mark in parentheses is the number in the report.
 
 **Service and test machines** (`c-ops.md`):
 
-* **The `min_p` floor does not work in the service** (V1). The unit sets `MINPFLOOR=0.05`
+* **The `min_p` floor does not work in the service** (review item 1). The unit sets `MINPFLOOR=0.05`
   "for requests bypassing the router", but the translation into `VLLM_ROCM_MIN_P_FLOOR`
   is done only by `run-int4-mtp.sh:547` in the branch of launch from a terminal; the chain
   of the service (`vllm-service.sh` -> `vllm-start-retry.sh` -> `run-vllm-qwen.sh`)
@@ -447,7 +447,7 @@ The mark in parentheses is the number in the report.
   the test machines do not set MINPFLOOR, so they are not changed; under speculation the floor
   does not act by itself (`sampling_params.py`), so with MTP there is no conflict. The live
   environment - see `work/plans/plan-decisions-2026-09-23.md`.
-* **Default values of the modes diverge from the production unit** (V2).
+* **Default values of the modes diverge from the production unit** (review item 2).
   `mode-threads.sh` sets `UTIL=0.95` and does not pass `MM`, `OFFLOAD_GB`, so
   it disables vision and KV offload; `mode-agent4.sh` by default is also 0.95. The production
   mode - `mode-agent4.sh` with `UTIL=0.97` (project notes fixed 22.09), but

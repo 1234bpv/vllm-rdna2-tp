@@ -4,7 +4,7 @@ These are the working notes of the project, translated into English from the Ukr
 originals; the Ukrainian text is in the git history (tag `v0.1.0`). Numbers, code and
 links were compared with the originals by script. Labels of plan items are
 transliterated (`Ts10`, `E5.1b`). Besides the translation, the only changes are
-privacy substitutions, the removal of sections about the author's local client
+ASCII hyphens and arrows in place of long dashes and arrow characters, privacy substitutions, the removal of sections about the author's local client
 setup and private disks, links into a local checkout reduced to plain text, and one
 dated correction in `measurements/perf-numbers.md`. Host names, network addresses,
 home paths and local tool names are replaced with placeholders, and each removed

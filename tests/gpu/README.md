@@ -59,7 +59,10 @@ its limit. The runs in [RESULTS.md](RESULTS.md) still list the Ukrainian text.
 
 The prompts of `bench/needle.py` are now in English. The limit `needle_hits` was recorded with the
 earlier Ukrainian prompts and has to be confirmed again on the cards. The haystack is
-`docs/notes/vllm-gfx1030.md`, so the prompt length also depends on the text of that file.
+`docs/notes/vllm-gfx1030.md`, so the prompt length also depends on the text of that file. `--ctx 28000` counts characters: the
+recorded run had 11,636 tokens with the Ukrainian notes, and the English notes probably give fewer
+(not measured). Until `--ctx` is adjusted on the cards to about the same number of tokens, a pass of
+this check covers a shorter context than the recorded run.
 
 ## Dependencies
 
