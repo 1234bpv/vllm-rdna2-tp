@@ -47,11 +47,22 @@ Do not run these checks while something else uses the cards.
 | `test_gpu_kernels.py` | Kernels of the patch at production shapes: fused Gated DeltaNet decode, decode attention over the int4 KV cache, W4A16 and W4A8 linear layers, the `lm_head` matrix-vector kernels, the MoE W4A16 kernel | Plain torch in float64 on the same inputs, written from the formulas | 1 card, installation |
 | `test_gpu_patch_tests.py` | The pytest files that the patch adds to the vLLM tree: int4 prefill attention, W4A16 and W8A16 linear kernels, the per-token int4 KV cache | The references inside those files | 1 card, installation, pytest, tblib |
 | `test_gpu_host_all_reduce.py` | All-reduce through host memory between two ranks: 150 exact sums per rank | Known sums, compared bit for bit | 2 cards, installation |
-| `test_gpu_server.py` | A running server: `smoke-test.py`, a number at the start of a long prompt, `bench/needle.py` (16 questions), perplexity of two fixed texts scored twice | Limits recorded per served model | A running server |
+| `test_gpu_server.py` | A running server: `smoke-test.py`, a number at the start of a long prompt, `bench/needle.py` (16 questions), perplexity of a fixed English text scored twice | Limits recorded per served model | A running server |
 
 `_gpu.py` is the harness and `probes/` holds the torch scripts that `test_gpu_kernels.py` runs in
-the venv. `data/` holds the two texts for perplexity; they were written for this purpose, so no
-model has seen them in training.
+the venv. `data/` holds the English text for perplexity; it was written for this purpose, so no
+model has seen it in training.
+
+The second perplexity text, in Ukrainian, was removed together with its test and the limit
+`ppl_uk`, so that the repository holds English data only. The English check is unchanged and keeps
+its limit. The runs in [RESULTS.md](RESULTS.md) still list the Ukrainian text.
+
+The prompts of `bench/needle.py` are now in English. The limit `needle_hits` was recorded with the
+earlier Ukrainian prompts and has to be confirmed again on the cards. The haystack is
+`docs/notes/vllm-gfx1030.md`, so the prompt length also depends on the text of that file. `--ctx 28000` counts characters: the
+recorded run had 11,636 tokens with the Ukrainian notes, and the English notes probably give fewer
+(not measured). Until `--ctx` is adjusted on the cards to about the same number of tokens, a pass of
+this check covers a shorter context than the recorded run.
 
 ## Dependencies
 

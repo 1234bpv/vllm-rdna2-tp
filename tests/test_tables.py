@@ -472,7 +472,7 @@ class MarkedCellsTest(ReleaseTest):
         self.assertEqual(row_of(self.rows, "32k × 1")[1], "1000 / 20.0")
 
     def test_matrix_empty_cell_is_a_plain_dash(self):
-        self.assertEqual(row_of(self.rows, "300 × 4")[1], "—")
+        self.assertEqual(row_of(self.rows, "300 × 4")[1], "-")
 
     def test_comparison_cells_taken_from_the_older_run_end_in_star(self):
         row = self.gen.comparison(self.runs, "rel", "base", [(32768, 1)])[0]
@@ -521,7 +521,7 @@ class SummaryTableMarkTest(ReleaseTest):
         self.assertEqual(self.cells("rel-q9")["PP 32k"], "2318 (8k)")
 
     def test_empty_cell_is_a_plain_dash(self):
-        self.assertEqual(self.cells("rel-q9")["PP 125k"], "—")
+        self.assertEqual(self.cells("rel-q9")["PP 125k"], "-")
 
 
 class PipelineTableMarkTest(ReleaseTest):
@@ -548,7 +548,7 @@ class PipelineTableMarkTest(ReleaseTest):
 
     def test_empty_pipeline_cell_is_a_plain_dash(self):
         row = named(self.header, row_of(self.rows, "Qwen3.8-27B", "32k × 1"))
-        self.assertEqual(row["Pipeline, 3 cards: PP"], "—")
+        self.assertEqual(row["Pipeline, 3 cards: PP"], "-")
 
 
 class ShortPromptMatrixTest(ReleaseTest):
@@ -568,16 +568,16 @@ class ShortPromptMatrixTest(ReleaseTest):
         return row_of(rows, self.gen.fmt_point(length, streams))[1]
 
     def test_short_prompt_with_several_streams_shows_tg_only(self):
-        self.assertEqual(self.row("edge", 300, 4), "— / 80.0")
+        self.assertEqual(self.row("edge", 300, 4), "- / 80.0")
 
     def test_short_prompt_with_several_streams_from_the_older_run_ends_in_star(self):
-        self.assertEqual(self.row("rel", 300, 4), "— / 80.0 *")
+        self.assertEqual(self.row("rel", 300, 4), "- / 80.0 *")
 
     def test_short_prompt_with_one_stream_shows_pp(self):
         self.assertEqual(self.row("edge", 300, 1), "600 / 40.0")
 
     def test_999_tokens_with_several_streams_shows_tg_only(self):
-        self.assertEqual(self.row("edge", 999, 2), "— / 50.0")
+        self.assertEqual(self.row("edge", 999, 2), "- / 50.0")
 
     def test_1000_tokens_with_several_streams_shows_pp(self):
         self.assertEqual(self.row("edge", 1000, 2), "1000 / 50.0")
@@ -623,7 +623,7 @@ class AllReduceAbTest(ReleaseTest):
         long = named(header, row_of(rows, "Model M", "32k × 1"))
         short = named(header, row_of(rows, "Model M", "300 × 1"))
         self.assertEqual((long["PP, RCCL"], long["PP, this fork"]), ("1000", "1233"))
-        self.assertEqual((short["PP, RCCL"], short["PP, this fork"]), ("—", "—"))
+        self.assertEqual((short["PP, RCCL"], short["PP, this fork"]), ("-", "-"))
 
     def test_runs_column_counts_the_repeats_of_each_side(self):
         header, rows = self.ab_table(self.ON, self.OFF)

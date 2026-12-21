@@ -1,86 +1,86 @@
-# Поділ 24/24/16: 316 блоків на першому старті, 374 на повторному
+# The 24/24/16 split: 316 blocks on the first start, 374 on the repeated one
 
-Старт Е5.3 27.09, `UTIL=0.93`, MAXSEQ=8, BATCHTOK=8192,
-LONGPREFILL=2048, Triton 2/1. Форк `e7e3cfe81a`, чисте дерево.
-Джерела: `logs/pp3-server-2026-09-27-e5.3-6.log` та відповідний `.env`.
+Start of E5.3 on 27.09, `UTIL=0.93`, MAXSEQ=8, BATCHTOK=8192,
+LONGPREFILL=2048, Triton 2/1. Fork `e7e3cfe81a`, clean tree.
+Sources: `logs/pp3-server-2026-09-27-e5.3-6.log` and the corresponding `.env`.
 
-Отримано **316 блоків по 3040 токенів**, повідомлень про padding layers
-немає. Ціль ≥350 при цьому запуску не досягнута. Для шести запитів
-125000 стенд оцінює потребу як `6 × (ceil(125000/3040) + 6) = 288`;
-прогін швидкості ще триває, його успіх із цього розрахунку не випливає.
+**316 blocks of 3040 tokens** were obtained, there are no messages about padding
+layers. The goal ≥350 was not reached at this launch. For six requests of
+125000 the measurement script estimates the need as `6 × (ceil(125000/3040) + 6) = 288`;
+the speed run is still going on, its success does not follow from this calculation.
 
-| Стадія | Ваги, ГіБ | Non-KV за профілем, ГіБ | KV-бюджет, ГіБ |
+| Stage | Weights, GiB | Non-KV by profile, GiB | KV budget, GiB |
 |---|---:|---:|---:|
-| 0 (24 шари) | 4,69 | 8,84 | 5,67 |
-| 1 (24 шари) | 4,69 | 7,67 | 6,84 |
-| 2 (16 шарів і lm_head) | 4,35 | 8,54 | 6,05 |
+| 0 (24 layers) | 4.69 | 8.84 | 5.67 |
+| 1 (24 layers) | 4.69 | 7.67 | 6.84 |
+| 2 (16 layers and lm_head) | 4.35 | 8.54 | 6.05 |
 
-Бюджет KV наведено до зменшення всіх рангів до спільної кількості
-блоків; не слід складати ці числа як фактично виділений кеш. У коді
-`get_kv_cache_configs` кількість обмежується мінімумом по воркерах.
+The KV budget is given before reducing all ranks to a common number of
+blocks; these numbers should not be added up as the actually allocated cache. In the code
+of `get_kv_cache_configs` the number is limited by the minimum over the workers.
 
-Прогноз ≈375 у звіті 23.09 переносив середню вартість шару ваг між
-стадіями. Фактично дві стадії по 24 шари мають однакові 4,69 ГіБ ваг,
-але різницю non-KV **1,17 ГіБ**. Отже, та модель не враховує істотну
-асиметрію поза вагами. За пізнішою діагностикою після захоплення графів
-пік активацій стадії 0 — 2,85 ГіБ проти 1,65 ГіБ на стадії 1.
-Конкретну причину різниці ще слід дослідити; проста пропорція шарів
-сама по собі не доводить ≥350 блоків.
+The forecast ≈375 in the 23.09 report carried the average cost of a weight layer between
+stages. In fact two stages of 24 layers each have the same 4.69 GiB of weights,
+but a non-KV difference of **1.17 GiB**. So that model does not account for a substantial
+asymmetry outside the weights. By later diagnostics after graph capture
+the activation peak of stage 0 is 2.85 GiB against 1.65 GiB on stage 1.
+The specific cause of the difference is still to be investigated; a simple proportion of layers
+by itself does not prove ≥350 blocks.
 
-Підвищення UTIL чи зменшення BATCHTOK було б окремою зміною умов,
-а не підтвердженням початкового прогнозу. Поточний прогін і поставлений
-у чергу прогін чотирьох потоків зберігають умови 0,93 та 8192/2048.
+Raising UTIL or lowering BATCHTOK would be a separate change of conditions,
+not a confirmation of the initial forecast. The current run and the queued
+run of four streams keep the conditions 0.93 and 8192/2048.
 
-## Результат шести потоків
+## Result of six streams
 
-Прогін завершився 17:46, штатна зупинка — 17:47:37. Усі шість
-промптів рівно 125000 токенів, кожна відповідь — 256; token_ids та
-usage збігаються, по одному токену в кожному з 256 фрагментів.
+The run finished at 17:46, proper stop at 17:47:37. All six
+prompts are exactly 125000 tokens, each answer 256; token_ids and
+usage match, one token in each of the 256 chunks.
 
-* Сукупний декод: **33,042 ток/с**, спільне вікно 42,673 с.
-* Витіснень: **0**, помилок перевірки: **0**.
-* Пік зайнятого кеша: **276 блоків** із 316 (за зондом).
-* Поріг Ц12 ≥28 ток/с пройдено, запас +18,0%.
-* Поріг Ц8 ≥350 блоків не пройдено: шість запитів працюють і при 316.
+* Aggregate decode: **33.042 tokens/s**, shared window 42.673 s.
+* Preemptions: **0**, check errors: **0**.
+* Peak of occupied cache: **276 blocks** out of 316 (by the probe).
+* The Ts12 threshold ≥28 tokens/s is passed, margin +18.0%.
+* The Ts8 threshold ≥350 blocks is not passed: six requests work even at 316.
 
-Первинний запис: `work/dani/kv-concurrency.jsonl`, мітка
-`etap=e5.3-2026-09-27-e5.3-6`, час `2026-09-27 17:46:04`.
-Драйвер зафіксував COMPLETE лише після перевірки результату та зупинки;
-порт 8100 звільнено, автозапуск лишився disabled.
-Автономна черга о 17:50 запустила окремий прогін чотирьох потоків.
+The primary record is `work/dani/kv-concurrency.jsonl`, label
+`etap=e5.3-2026-09-27-e5.3-6`, time `2026-09-27 17:46:04`.
+The driver recorded COMPLETE only after checking the result and the stop;
+port 8100 was freed, autostart remained disabled.
+The autonomous queue at 17:50 launched a separate run of four streams.
 
-## Повтор після перезавантаження: 374 блоки
+## Repeat after reboot: 374 blocks
 
-Людина перезавантажила ПК; прогін чотирьох завершився SIGTERM о 18:02
-без довгого результату. Після перевірки GPU його повторено з окремою
-міткою `2026-09-27-e5.3-4-reboot1`. Код, поділ, UTIL, BATCHTOK,
-LONGPREFILL та увага ті самі, але старт дав **374 блоки по 3040 токенів**,
-повідомлень про padding немає. **Ц8 ≥350 на цьому старті виконано.**
+A human rebooted the PC; the run of four ended with SIGTERM at 18:02
+without a long result. After checking the GPUs it was repeated with a separate
+label `2026-09-27-e5.3-4-reboot1`. The code, split, UTIL, BATCHTOK,
+LONGPREFILL and attention are the same, but the start gave **374 blocks of 3040 tokens**,
+there are no messages about padding. **Ts8 ≥350 is met on this start.**
 
-Причина різниці в обліку пам'яті видима в журналі: на стадії 0 non-KV
-знизився з 8,84 до 7,75 ГіБ, приріст пікової torch-пам'яті — з 2,53 до
-1,33 ГіБ; бюджет KV виріс із 5,67 до 6,73 ГіБ. На стадії 1 бюджет
-6,74 ГіБ. Ваги лишилися 4,69 ГіБ на обох стадіях.
+The cause of the difference is visible in the memory accounting in the log: on stage 0 non-KV
+fell from 8.84 to 7.75 GiB, the increment of peak torch memory from 2.53 to
+1.33 GiB; the KV budget grew from 5.67 to 6.73 GiB. On stage 1 the budget is
+6.74 GiB. The weights remained 4.69 GiB on both stages.
 
-Одночасно `torch.compile` скоротився з 73,05 до 0,81 с, а профілювання
-пам'яті стадії 0 — зі 148,84 до 8,96 с. Імовірне джерело зайвого піка
-першого запуску — холодна компіляція; це ще не ізольований доказ її
-причинного впливу. Перезавантаження саме по собі не слід оголошувати
-виправленням. Попередній висновок про постійно завищений прогноз 375
-звужено: він не описує перший старт, але повторний старт його відтворив.
+At the same time `torch.compile` shortened from 73.05 to 0.81 s, and the memory
+profiling of stage 0 from 148.84 to 8.96 s. The probable source of the excess peak
+of the first launch is cold compilation; this is not yet isolated proof of its
+causal influence. The reboot by itself should not be declared
+a fix. The earlier conclusion about a constantly overstated forecast of 375 is
+narrowed: it does not describe the first start, but the repeated start reproduced it.
 
-Джерела: `logs/pp3-server-2026-09-27-e5.3-4-reboot1.log` та `.env`.
-Швидкість чотирьох потоків на момент запису ще вимірюється.
+Sources: `logs/pp3-server-2026-09-27-e5.3-4-reboot1.log` and `.env`.
+The speed of four streams was still being measured at the time of writing.
 
-## Результат чотирьох потоків
+## Result of four streams
 
-О 18:47:34 завершено 4 × 125000 із відповідями по 256 токенів:
-**26,383 ток/с** у спільному вікні 38,055 с, витіснень 0, помилок 0,
-пік 201 блок. Оцінного підрахунку немає, використано token_ids_v2.
-Штатна зупинка завершилася о 18:49:08, після чого черга перейшла до Е4.
+At 18:47:34 4 × 125000 with answers of 256 tokens each was finished:
+**26.383 tokens/s** in the shared window of 38.055 s, preemptions 0, errors 0,
+peak 201 blocks. There is no estimated counting, token_ids_v2 was used.
+The proper stop finished at 18:49:08, after which the queue moved to E4.
 
-Е5.3 зібрано повністю: 4/6 потоків — 26,383/33,042 ток/с. Ц8 ≥350
-блоків і довгий поріг Ц12 ≥28 на шести виконано. Чотири потоки ще
-нижче Ц1 ≥30. Результати отримано до/після перезавантаження й із різною
-місткістю (316/374), тому різницю між ними не називаємо ізольованим
-ефектом кількості потоків; обидва прогони пройшли без витіснень.
+E5.3 is fully collected: 4/6 streams - 26.383/33.042 tokens/s. Ts8 ≥350
+blocks and the long threshold Ts12 ≥28 on six are met. Four streams are still
+below Ts1 ≥30. The results were obtained before/after the reboot and with different
+capacity (316/374), so we do not call the difference between them an isolated
+effect of the number of streams; both runs passed without preemptions.

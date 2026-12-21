@@ -1,31 +1,31 @@
 /*
- * All-reduce двох GPU через закріплену пам'ять хоста.
+ * All-reduce of two GPUs through pinned host memory.
  *
- * Навіщо це існує. На парі споживчих RDNA2 без взаємного P2P
- * (hipDeviceCanAccessPeer == 0 в обидва боки) RCCL змушений іти транспортом
- * SHM: дані йдуть GPU -> пам'ять хоста -> GPU, а керують цим проксі-потоки
- * CPU. Через це найдрібніший обмін коштує ~150 мкс, хоча самих даних там на
- * частку мікросекунди. При тензорному паралелізмі це 130 обмінів на токен,
- * тобто ~54 мс, або половина всього часу декодування.
+ * Why it exists. On a pair of consumer RDNA2 cards without mutual P2P
+ * (hipDeviceCanAccessPeer == 0 in both directions) RCCL has to use the SHM
+ * transport: the data goes GPU -> host memory -> GPU, driven by CPU proxy
+ * threads. Because of this the smallest exchange costs ~150 µs, although the data itself
+ * accounts for a fraction of a microsecond. With tensor parallelism that is 130 exchanges
+ * per token, that is ~54 ms, or half of the whole decode time.
  *
- * Тут те саме робить одне ядро без участі CPU: кожен ранг пише свій вектор у
- * власний слот у спільній пам'яті хоста, оголошує номер кроку, чекає на
- * сусіда й додає чуже. Заміряно на gfx1030, два процеси:
+ * Here one kernel does the same without the CPU: each rank writes its vector into
+ * its own slot in shared host memory, announces the step number, waits for
+ * the peer and adds the peer's data. Measured on gfx1030, two processes:
  *
- *     елементів fp16     це ядро     RCCL
- *              5 120     10,3 мкс    ~150 мкс
- *             10 240     11,7 мкс    ~120 мкс
- *             40 960     26,3 мкс    ~133 мкс
- *            262 144    141,9 мкс    ~150 мкс   <- приблизно тут перевага зникає
+ *     fp16 elements   this kernel    RCCL
+ *              5 120     10.3 µs    ~150 µs
+ *             10 240     11.7 µs    ~120 µs
+ *             40 960     26.3 µs    ~133 µs
+ *            262 144    141.9 µs    ~150 µs   <- around here the advantage vanishes
  *
- * Тому ядро вмикається лише для дрібних обмінів; великі (префіл) лишаються за
- * RCCL, який на них швидший.
+ * So the kernel is enabled only for small exchanges; the large ones (prefill) stay with
+ * RCCL, which is faster on them.
  *
- * Придатність до графів. Номер кроку тримається В ПАМ'ЯТІ, а не в аргументі
- * ядра: аргументи фіксуються під час захоплення графа, тож лічильник ззовні
- * лишався б сталим при кожному відтворенні. Дані подвійно буферизовані за
- * парністю кроку, тож ранг, що втік на крок уперед, не затирає те, чого сусід
- * ще не прочитав.
+ * Suitability for graphs. The step number is kept IN MEMORY, not in a kernel
+ * argument: arguments are fixed when the graph is captured, so a counter passed from
+ * outside would stay constant at every replay. The data is double-buffered by
+ * step parity, so a rank that ran one step ahead does not overwrite what the peer
+ * has not read yet.
  */
 #include <cstdlib>
 #include <torch/all.h>
@@ -47,21 +47,21 @@
 namespace vllm {
 namespace host_ar {
 
-// Максимум елементів в одному слоті. 256 Кі елементів = 512 КіБ на буфер,
-// 2 буфери на ранг, 2 ранги -> 2 МіБ спільної пам'яті. Це з запасом покриває
-// зону, де ядро виграє в RCCL.
+// Maximum number of elements in one slot. 256 Ki elements = 512 KiB per buffer,
+// 2 buffers per rank, 2 ranks -> 2 MiB of shared memory. This covers with margin
+// the range where the kernel beats RCCL.
 static constexpr int64_t kMaxElems = 256 * 1024;
 static constexpr int kWorld = 2;
 
 struct Slot {
-  unsigned int epoch;      // скільки разів цей ранг увійшов у ядро
-  unsigned int aborted;    // ядро здалося чекати на сусіда
-  unsigned int pad[14];    // прапорець в окремому рядку кешу
+  unsigned int epoch;      // how many times this rank has entered the kernel
+  unsigned int aborted;    // the kernel gave up waiting for the peer
+  unsigned int pad[14];    // the flag is in a separate cache line
   __half data[2][kMaxElems];
 };
-// Магічне слово наприкінці сегмента. Ранг 1 чекає саме на нього, а не просто
-// на потрібний розмір: інакше він може почати працювати до того, як ранг 0
-// обнулив пам'ять, і той затре йому лічильник кроку.
+// Magic word at the end of the segment. Rank 1 waits for exactly this, not merely
+// for the required size: otherwise it could start working before rank 0 has zeroed
+// the memory, and rank 0 would wipe out its step counter.
 static constexpr unsigned int kMagic = 0x48415231u;  // "HAR1"
 
 struct Shared {
@@ -69,9 +69,9 @@ struct Shared {
   volatile unsigned int magic;
 };
 
-// Стан на процес.
-static Shared* g_host = nullptr;   // адреса на боці CPU
-static Shared* g_dev = nullptr;    // та сама пам'ять очима GPU
+// Per-process state.
+static Shared* g_host = nullptr;   // address on the CPU side
+static Shared* g_dev = nullptr;    // the same memory as seen by the GPU
 static int g_rank = -1;
 static std::string g_name;
 
@@ -85,18 +85,18 @@ __device__ __forceinline__ __half add_(__half a, __half b) {
 __global__ void ar_kernel(Slot* __restrict__ mine, const Slot* __restrict__ peer,
                           __half* __restrict__ out, const __half* __restrict__ in,
                           int n) {
-  // ⚠️ Це ядро ЗОБОВ'ЯЗАНЕ запускатися одним блоком.
+  // ⚠️ This kernel MUST be launched as a single block.
   //
-  // Попередня версія йшла у 8 блоків, і це давало дві різні поломки, бо
-  // __syncthreads() і __threadfence_system() діють у межах блока, а не сітки:
-  //   * нульовий блок публікував епоху, записавши лише свою восьму частину
-  //     даних — сусід читав решту з попередньої епохи (тихе псування чисел);
-  //   * блок, що доходив до читання епохи ПІСЛЯ публікації, брав my_epoch на
-  //     одиницю більше, обирав інший буфер і чекав на епоху, яка в цьому
-  //     виклику вже не настане — вічне зависання ядра, тобто саме той стан,
-  //     з якого на цій машині немає виходу без SIGKILL.
-  // Один блок робить обидві поломки неможливими за побудовою. При n <= 256Ki
-  // це все одно набагато дешевше за RCCL (10 мкс проти 150).
+  // The previous version ran in 8 blocks, and that gave two different failures, because
+  // __syncthreads() and __threadfence_system() act within a block, not the grid:
+  //   * block zero published the epoch after writing only its own eighth
+  //     of the data: the peer read the rest from the previous epoch (silent corruption);
+  //   * a block that reached the epoch read AFTER the publication took my_epoch
+  //     one larger, picked the other buffer and waited for an epoch that would never
+  //     come in this call: the kernel hangs forever, that is, exactly the state
+  //     that on this machine has no way out without SIGKILL.
+  // A single block makes both failures impossible by construction. For n <= 256Ki
+  // it is still much cheaper than RCCL (10 µs against 150).
   __shared__ unsigned int my_epoch;
   int tid = threadIdx.x;
   int stride = blockDim.x;
@@ -110,53 +110,53 @@ __global__ void ar_kernel(Slot* __restrict__ mine, const Slot* __restrict__ peer
   __syncthreads();
 
   __shared__ unsigned int s_aborted;
-  __shared__ unsigned int s_timeout;  // ОКРЕМА змінна: див. нижче
-  // Липкий чек НА ПРИСТРОЇ. Хостова перевірка нижче не виконується під
-  // відтворенням CUDA-графа — а це саме шлях декоду, заради якого ядро й
-  // існує. Без цього після тайм-ауту кожен наступний обмін кроку знову
-  // спінив би 20 с (їх ~64), черга HSA стояла б десятки хвилин, і зупинка
-  // сервера зводилася б до SIGKILL, тобто до тієї самої забороненої умови,
-  // від якої тайм-аут і рятує.
+  __shared__ unsigned int s_timeout;  // a SEPARATE variable: see below
+  // A sticky check ON THE DEVICE. The host check below is not executed during
+  // CUDA graph replay, and that is exactly the decode path the kernel exists
+  // for. Without this, after a time-out every following exchange of the step would again
+  // spin for 20 s (there are ~64 of them), the HSA queue would be stuck for tens of minutes, and
+  // stopping the server would come down to SIGKILL, that is, to the very forbidden condition
+  // the time-out protects against.
   if (threadIdx.x == 0) s_aborted = ((volatile const Slot*)mine)->aborted;
   __syncthreads();
   if (s_aborted) {
-    // Той самий NaN, що й у виклику, який здався (див. нижче): свій внесок
-    // без сусіда — це половина суми, тобто тихо неправильне число.
+    // The same NaN as in the call that gave up (see below): the own contribution
+    // without the peer is half of the sum, that is, a silently wrong number.
     const __half otruta = __float2half(__builtin_nanf(""));
     for (int i = tid; i < n; i += stride) out[i] = otruta;
     return;
   }
 
-  // ⚠️ Тайм-аут пише в ОКРЕМУ змінну, а не в s_aborted. Інакше між читанням
-  // s_aborted усіма потоками (вище) і записом одиниці потоком 0 (нижче) не
-  // було б бар'єра: хвиля, що запізнилася, прочитала б уже одиницю, пішла в
-  // ранній return і не дійшла до __syncthreads() після циклу очікування, де
-  // стоять інші. Це розбіжність на бар'єрі, тобто вічне зависання ядра —
-  // саме той стан, з якого тут немає виходу без SIGKILL.
+  // ⚠️ The time-out writes into a SEPARATE variable, not into s_aborted. Otherwise there
+  // would be no barrier between the read of s_aborted by all threads (above) and the write
+  // of one by thread 0 (below): a late wavefront would already read one, take the
+  // early return and never reach the __syncthreads() after the wait loop, where
+  // the others are. That is divergence at a barrier, that is, a kernel hanging forever:
+  // exactly the state that has no way out here without SIGKILL.
   if (threadIdx.x == 0) {
     s_timeout = 0u;
     ((volatile Slot*)mine)->epoch = my_epoch;
     __threadfence_system();
 
-    // Обмежене очікування. Без межі смерть сусіда (а тут ~половина стартів
-    // колись падала з hipErrorIllegalAddress) підвішувала це ядро назавжди,
-    // черга HSA не спорожнялася, і охайна зупинка ставала неможливою.
-    // ⚠️ ЗАМІРЯНО 10.09.2026: s_memrealtime іде рівно на 100 МГц, тобто такт
-    // це 10 нс, а не 100. Стара формула 20000000000/100 давала 2·10⁸ тактів,
-    // тобто межу в ДВІ секунди замість двадцяти — удесятеро коротшу за
-    // задуману. Під агентним навантаженням карти тут різні (60 CU проти 72),
-    // і відставання сусіда понад дві секунди буденне: рушій падав з
-    // «Епохи розсинхронізовані» чотири рази за вечір, хоча журнали обох
-    // рангів показували ІДЕНТИЧНУ послідовність з 32768 викликів.
-    constexpr unsigned long long kTaktivNaSekundu = 100000000ULL;  // 100 МГц
-    const unsigned long long kSpinLimit = 20ULL * kTaktivNaSekundu;  // 20 с
+    // Bounded wait. Without a limit the death of the peer (and here ~half of the launches
+    // once crashed with hipErrorIllegalAddress) left this kernel hanging forever,
+    // the HSA queue did not drain, and a clean shutdown became impossible.
+    // ⚠️ MEASURED 10.09.2026: s_memrealtime runs at exactly 100 MHz, that is, a tick
+    // is 10 ns, not 100. The old formula 20000000000/100 gave 2·10⁸ ticks,
+    // that is, a limit of TWO seconds instead of twenty: ten times shorter than
+    // intended. Under an agentic load the cards here differ (60 CUs against 72),
+    // and a peer lagging more than two seconds is commonplace: the engine crashed with
+    // "Epochs are desynchronized" four times in one evening, although the logs of both
+    // ranks showed an IDENTICAL sequence of 32768 calls.
+    constexpr unsigned long long kTaktivNaSekundu = 100000000ULL;  // 100 MHz
+    const unsigned long long kSpinLimit = 20ULL * kTaktivNaSekundu;  // 20 s
     unsigned long long t0 = __builtin_amdgcn_s_memrealtime();
-    // Порівнюємо ЗНАКОВОЮ різницею, а не «<»: епоха 32-бітна й раз на 2³²
-    // обмінів переходить через нуль. При «peer < mine» ранг, що першим
-    // перейшов на 0, бачив би 0xFFFFFFFF < 0 хибним і не чекав би сусіда,
-    // підсумовуючи застарілий буфер. Різниця за модулем 2³² правильна, доки
-    // ранги розходяться менш ніж на 2³¹ кроків, а тут вони розходяться
-    // щонайбільше на один.
+    // We compare with a SIGNED difference, not with "<": the epoch is 32-bit and once per
+    // 2³² exchanges it wraps through zero. With "peer < mine" the rank that wrapped to 0
+    // first would see 0xFFFFFFFF < 0 as false and would not wait for the peer,
+    // summing a stale buffer. The difference modulo 2³² is correct while
+    // the ranks diverge by less than 2³¹ steps, and here they diverge
+    // by at most one.
     while ((int)(((volatile const Slot*)peer)->epoch - my_epoch) < 0) {
       if (__builtin_amdgcn_s_memrealtime() - t0 > kSpinLimit) {
         s_timeout = 1u;
@@ -168,24 +168,24 @@ __global__ void ar_kernel(Slot* __restrict__ mine, const Slot* __restrict__ peer
     }
   }
   __syncthreads();
-  // Бар'єр набуття: без нього ніщо не забороняє підняти читання даних сусіда
-  // вище очікування, а рядки кешу з позаминулої епохи лишаються придатними
-  // (подвійна буферизація повторює буфер через раз).
+  // Acquire barrier: without it nothing forbids hoisting the reads of the peer's data
+  // above the wait, while cache lines from the epoch before last remain valid
+  // (double buffering reuses the buffer every other time).
   __threadfence_system();
 
-  // Якщо очікування здалося, буфер сусіда містить дані з ПОЗАМИНУЛОЇ епохи
-  // (подвійна буферизація повторює буфер через раз). Підсумовувати їх —
-  // означає мовчки повернути неправильне число, тож не чіпаємо їх узагалі.
-  // ⚠️ Під ВІДТВОРЕННЯМ CUDA-графа хостова перевірка в host_all_reduce() не
-  // виконується взагалі. Тому прапорець експортовано як host_ar_aborted(), і
-  // Python читає його після синхронізації відібраних токенів кроку.
+  // If the wait gave up, the peer's buffer holds data from the epoch BEFORE LAST
+  // (double buffering reuses the buffer every other time). Summing them would
+  // mean silently returning a wrong number, so we do not touch them at all.
+  // ⚠️ Under CUDA graph REPLAY the host check in host_all_reduce() is not
+  // executed at all. So the flag is exported as host_ar_aborted(), and
+  // Python reads it after synchronizing the sampled tokens of the step.
   if (s_timeout) {
-    // ⚠️ НЕ повертаємо свій внесок: для all-reduce це ПОЛОВИНА суми, тобто
-    // так само неправильне число, просто неправильне інакше. Модель на цьому
-    // не падає — вона спокійно генерує сміття (пробіли, крапки, двокрапки),
-    // і під відтворенням CUDA-графа хостова перевірка мовчить, тож зіпсовані
-    // токени йдуть десятками, поки не трапиться префіл. Пишемо NaN: він
-    // отруює все далі за течією й унеможливлює тихе псування.
+    // ⚠️ We do NOT return the own contribution: for all-reduce it is HALF of the sum, that is,
+    // an equally wrong number, just wrong differently. The model does not crash
+    // on it: it calmly generates garbage (spaces, periods, colons),
+    // and under CUDA graph replay the host check is silent, so corrupted
+    // tokens go out by the dozen until a prefill happens. We write NaN: it
+    // poisons everything downstream and makes silent corruption impossible.
     const __half otruta = __float2half(__builtin_nanf(""));
     for (int i = tid; i < n; i += stride) out[i] = otruta;
     return;
@@ -200,25 +200,25 @@ __global__ void ar_kernel(Slot* __restrict__ mine, const Slot* __restrict__ peer
 
 using namespace vllm::host_ar;
 
-// Створити або приєднатися до спільного сегмента. Викликається один раз на ранг.
+// Create or attach to the shared segment. Called once per rank.
 void host_ar_init(int64_t rank, const std::string& name) {
-  TORCH_CHECK(rank >= 0 && rank < kWorld, "host_ar підтримує рівно 2 ранги");
-  TORCH_CHECK(g_host == nullptr, "host_ar_init уже викликано");
+  TORCH_CHECK(rank >= 0 && rank < kWorld, "host_ar supports exactly 2 ranks");
+  TORCH_CHECK(g_host == nullptr, "host_ar_init has already been called");
 
   void* p = nullptr;
   if (rank == 0) {
-    // Знімаємо стару назву: після падіння попереднього запуску сегмент
-    // лишається з ненульовими лічильниками, і сусід міг би до нього пристати.
+    // Remove the old name: after a crash of the previous run the segment
+    // is left with non-zero counters, and the peer could attach to it.
     shm_unlink(name.c_str());
     int fd = shm_open(name.c_str(), O_CREAT | O_EXCL | O_RDWR, 0600);
-    TORCH_CHECK(fd >= 0, "shm_open('", name, "') не вдався: ", strerror(errno));
-    TORCH_CHECK(ftruncate(fd, sizeof(Shared)) == 0, "ftruncate не вдався");
+    TORCH_CHECK(fd >= 0, "shm_open('", name, "') failed: ", strerror(errno));
+    TORCH_CHECK(ftruncate(fd, sizeof(Shared)) == 0, "ftruncate failed");
     p = mmap(nullptr, sizeof(Shared), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     close(fd);
-    TORCH_CHECK(p != MAP_FAILED, "mmap не вдався: ", strerror(errno));
+    TORCH_CHECK(p != MAP_FAILED, "mmap failed: ", strerror(errno));
     std::memset(p, 0, sizeof(Shared));
     __sync_synchronize();
-    ((Shared*)p)->magic = kMagic;   // лише тепер сегмент готовий до вжитку
+    ((Shared*)p)->magic = kMagic;   // only now is the segment ready for use
   } else {
     struct stat st;
     bool ready = false;
@@ -241,15 +241,15 @@ void host_ar_init(int64_t rank, const std::string& name) {
       }
       if (!ready) usleep(1000);
     }
-    TORCH_CHECK(ready, "ранг 0 не підготував сегмент '", name, "' за 60 с");
+    TORCH_CHECK(ready, "rank 0 did not prepare segment '", name, "' within 60 s");
   }
 
-  // Зробити спільну пам'ять видимою для GPU саме цього процесу.
+  // Make the shared memory visible to the GPU of this particular process.
   auto err = hipHostRegister(p, sizeof(Shared), hipHostRegisterMapped);
-  TORCH_CHECK(err == hipSuccess, "hipHostRegister не вдався: ", hipGetErrorString(err));
+  TORCH_CHECK(err == hipSuccess, "hipHostRegister failed: ", hipGetErrorString(err));
   void* dp = nullptr;
   err = hipHostGetDevicePointer(&dp, p, 0);
-  TORCH_CHECK(err == hipSuccess, "hipHostGetDevicePointer не вдався: ",
+  TORCH_CHECK(err == hipSuccess, "hipHostGetDevicePointer failed: ",
               hipGetErrorString(err));
 
   g_host = (Shared*)p;
@@ -272,47 +272,47 @@ int64_t host_ar_max_elems() { return kMaxElems; }
 
 bool host_ar_ready() { return g_dev != nullptr; }
 
-// Чи зривався обмін. Читається з хоста (пам'ять спільна), тому дармово.
-// Потрібно, бо під відтворенням CUDA-графа host_all_reduce() не викликається.
+// Whether the exchange has failed. Read from the host (the memory is shared), so it is free.
+// Needed because host_all_reduce() is not called during CUDA graph replay.
 bool host_ar_aborted() {
   if (g_host == nullptr) return false;
   return ((volatile const Slot*)&g_host->slot[g_rank])->aborted != 0u;
 }
 
-// Сама операція. Вхід і вихід можуть збігатися.
+// The operation itself. Input and output may be the same.
 void host_all_reduce(torch::Tensor& inp, torch::Tensor& out) {
-  TORCH_CHECK(g_dev != nullptr, "host_ar_init не викликано");
-  TORCH_CHECK(inp.scalar_type() == at::kHalf, "host_all_reduce поки лише fp16");
-  TORCH_CHECK(inp.is_contiguous() && out.is_contiguous(), "потрібні суцільні тензори");
+  TORCH_CHECK(g_dev != nullptr, "host_ar_init has not been called");
+  TORCH_CHECK(inp.scalar_type() == at::kHalf, "host_all_reduce is fp16 only for now");
+  TORCH_CHECK(inp.is_contiguous() && out.is_contiguous(), "contiguous tensors are required");
   int64_t n = inp.numel();
-  TORCH_CHECK(n <= kMaxElems, "завелико для host_all_reduce: ", n, " > ", kMaxElems);
-  // Ядро пише в out рівно n елементів __half: інший тип, розмір чи пристрій
-  // означав би запис за межі тензора без жодної помилки.
-  TORCH_CHECK(out.scalar_type() == at::kHalf, "host_all_reduce: out мусить бути fp16");
-  TORCH_CHECK(out.numel() == n, "host_all_reduce: out має ", out.numel(),
-              " елементів, а inp — ", n);
+  TORCH_CHECK(n <= kMaxElems, "too large for host_all_reduce: ", n, " > ", kMaxElems);
+  // The kernel writes exactly n __half elements into out: another type, size or device
+  // would mean a write beyond the tensor bounds without any error.
+  TORCH_CHECK(out.scalar_type() == at::kHalf, "host_all_reduce: out must be fp16");
+  TORCH_CHECK(out.numel() == n, "host_all_reduce: out has ", out.numel(),
+              " elements, while inp has ", n);
   TORCH_CHECK(out.device() == inp.device(),
-              "host_all_reduce: inp і out на різних пристроях");
+              "host_all_reduce: inp and out are on different devices");
 
   const at::cuda::OptionalCUDAGuard guard(device_of(inp));
   auto stream = at::cuda::getCurrentCUDAStream();
-  // Один блок — обов'язково, див. коментар у ядрі. Оскільки паралелізм між
-  // блоками недоступний, лишається ширина блока: перебирається через
-  // VLLM_ROCM_HOST_AR_THREADS, максимум для RDNA2 — 1024.
+  // One block is mandatory, see the comment in the kernel. Since parallelism between
+  // blocks is unavailable, what is left is the block width: it is tuned through
+  // VLLM_ROCM_HOST_AR_THREADS, the maximum for RDNA2 is 1024.
   static const int threads = [] {
     const char* e = std::getenv("VLLM_ROCM_HOST_AR_THREADS");
     int t = e ? std::atoi(e) : 1024;
     if (t < 64 || t > 1024) t = 1024;
     return (t / 64) * 64;
   }();
-  // Прапорець із ПОПЕРЕДНЬОГО виклику. Слот лежить у пам'яті, спільній для
-  // хоста й пристрою, тож читання дармове й не потребує синхронізації.
-  // Якщо ядро колись здалося чекати, епохи розсинхронізовані назавжди й усі
-  // подальші суми були б із застарілого буфера — падаємо голосно.
+  // The flag from the PREVIOUS call. The slot lives in memory shared by
+  // the host and the device, so the read is free and needs no synchronization.
+  // If the kernel ever gave up waiting, the epochs are desynchronized forever and all
+  // further sums would come from a stale buffer: we fail loudly.
   TORCH_CHECK(((volatile Slot*)&g_host->slot[g_rank])->aborted == 0u,
-              "host_all_reduce: ядро здалося чекати на сусіда (тайм-аут 20 с). "
-              "Епохи розсинхронізовані, дальші результати були б неправильні. "
-              "Найімовірніша причина — падіння процесу сусіднього ранга.");
+              "host_all_reduce: the kernel gave up waiting for its peer (20 s timeout). "
+              "The epochs are desynchronized, further results would be wrong. "
+              "The most likely cause is a crash of the peer rank's process.");
 
   const int blocks = 1;
   hipLaunchKernelGGL(ar_kernel, dim3(blocks), dim3(threads), 0, stream,

@@ -148,7 +148,7 @@ class ServeLaunchTest(ReleaseTest):
         r = self.serve(["--tries", "1", "--start-timeout", "20", "--host", "0.0.0.0"])
         self.assertEqual(r.rc, 0, r.describe())
         self.assertIn("0.0.0.0", r.both)
-        self.assertRegex(r.both, re.compile(r"authentic|автентифік", re.I))
+        self.assertRegex(r.both, re.compile(r"authentic", re.I))
 
     # ----- failed attempts and recovery ------------------------------------------------
     def test_probe_error_fails_attempt_and_next_attempt_follows_driver_check(self):

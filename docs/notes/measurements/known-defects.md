@@ -1,578 +1,578 @@
-# Перелік відомих дефектів і відкритих питань
+# List of known defects and open questions
 
-**Заведено:** 18.09.2026, витягом із `project notes` при впорядкуванні.
-**Чинний.** Нетлінне — не вилучати; пункт закривають записом про те, чим
-і коли закрито, а не видаленням.
+**Opened:** 18.09.2026, extracted from `project notes` during reorganization.
+**Current.** Permanent - do not delete; an item is closed by a note about what
+and when it was closed, not by deletion.
 
-Перша частина — пастки вимірювання: місця, де стенд або профіль бреше.
-Друга — те, що зламане або не з'ясоване.
+The first part - measurement traps: places where the test machine or the profile misleads.
+The second part - what is broken or unresolved.
 
 ---
 
-## Пастки вимірювання
+## Measurement traps
 
-**SSE-фрагмент не дорівнює токену навіть без спекуляції** (27.09).
-У парному Е4 на 125k фрагменти зливалися при SPEC_N=0. Старі числа
-позначено оцінками; за ними не можна приймати пороги +25/+50%.
-`kv-concurrency.py` тепер запитує token_ids, перевіряє кількість із
-usage, рахує токени у спільному вікні. CPU-тести й реальний smoke
-PP=3 (300 токенів промпту, 32 відповіді) пройшли. Час — отримання
-клієнтом, не виконання GPU. Новий відбиток приладу `token_ids_v2`.
+**An SSE fragment is not equal to a token even without speculation** (27.09).
+On the paired E4 at 125k, fragments merged at SPEC_N=0. Old numbers
+are marked as estimates; thresholds of +25/+50% cannot be accepted on their basis.
+`kv-concurrency.py` now requests token_ids, checks the count against
+usage, counts tokens in the shared window. CPU tests and a real smoke
+test PP=3 (300 prompt tokens, 32 responses) passed. The time measured is the
+client's receipt of the response, not GPU execution. New measurement-tool fingerprint `token_ids_v2`.
 
-**Одиничний тест RCCL — це шум.** Збій колективів нестійкий (~50/50),
-вирішується при ініціалізації комунікатора й далі стабільний на весь процес.
-Потрібно 6–8 прогонів. Кілька «знайдених ліків» при повторі не підтвердилися.
+**A single RCCL test is noise.** Collective failure is unstable (~50/50),
+it is decided at communicator initialization and then stays stable for the whole process.
+6-8 runs are needed. Several "found cures" were not confirmed on repeat.
 
-**Профілю під FULL-графом вірити не можна.** Абсолютні числа роздуті вчетверо,
-а ядро-очікувач колективу показується як «зайнятість», хоча в цей час корисно
-працює сусідня карта. Через це я двічі поставив хибний діагноз. Перевіряти
-наскрізними A/B (`VLLM_ROCM_SKIP_ALL_REDUCE=1` тощо).
+**A profile taken under a FULL graph cannot be trusted.** Absolute numbers are inflated fourfold,
+the kernel that waits on the collective is shown as "busy", although during that time a neighboring card does useful
+work. Because of this I twice made a wrong diagnosis. Check with
+end-to-end A/B comparisons (`VLLM_ROCM_SKIP_ALL_REDUCE=1` etc.).
 
-**`ast.parse` не ловить обірваний клас.** Модульна функція з нульовим відступом,
-вставлена перед методом, викидає решту методів із класу — синтаксис лишається
-валідним, а сервер падає з `AttributeError`. Після кожної правки джерел vLLM
-звіряти набір методів класів із `git HEAD`.
+**`ast.parse` does not catch a truncated class.** A module-level function with zero indentation,
+inserted before a method, drops the remaining methods from the class - the syntax stays
+valid, and the server fails with `AttributeError`. After every edit to the vLLM sources
+check the set of class methods against `git HEAD`.
 
-**Обрив запиту посеред префілу вішає воркер.** 21.08 клієнт (Claude Code)
-здався за дві секунди до кінця префілу на 47 тис. токенів — і воркер лишився
-назавжди в `num_accepted_tokens_event.synchronize()`
-(`gpu_model_runner.py:2176`, шлях MTP). Ззовні це не відрізнити від роботи:
-обидві карти 99%, воркери по 300% CPU, бо `synchronize()` на ROCm крутить
-процесор. Відрізняє `/metrics`: `generation_tokens_total` стоїть на 1, а
-`spec_decode_num_drafts_total` — на 0, тобто зависло на першому ж кроці
-спекуляції. Знімати довелося SIGKILL-ом (драйвер того разу вцілів, `dmesg`
-чистий). Профілактика — не давати клієнтові обривати: `API_TIMEOUT_MS`
-виставлено у `the local client` (у the local client своє, вже 1800000).
+**A request aborted in the middle of prefill hangs the worker.** On 21.08 the client (Claude Code)
+gave up two seconds before the end of prefill on 47 thousand tokens - and the worker stayed
+forever in `num_accepted_tokens_event.synchronize()`
+(`gpu_model_runner.py:2176`, MTP path). From outside this is indistinguishable from work:
+both cards at 99%, the workers at 300% CPU each, because `synchronize()` on ROCm spins
+the processor. `/metrics` tells them apart: `generation_tokens_total` stays at 1, and
+`spec_decode_num_drafts_total` - at 0, that is, it hung at the very first step
+of speculation. It had to be killed with SIGKILL (the driver survived that time, `dmesg`
+clean). Prevention - do not let the client abort: `API_TIMEOUT_MS`
+is set in `the local client` (the local client has its own, already 1800000).
 
-**Під час префілу vLLM мовчить, і це виглядає як зависання.** Рядок статистики
-йде в INFO лише коли ненульова пропускна здатність, а токени промпту
-зараховуються одним махом аж коли запит видасть перший токен — тож дві хвилини
-префілу дають нуль рядків, а потім «Avg prompt throughput: 23627 tokens/s»
-(це 47 254 токени, поділені на вікно 2 с, а не швидкість). Виправлено в
-`loggers.py`: `engine_is_idle` тепер враховує ще й `num_running_reqs` і
-`num_waiting_reqs`, тому під час префілу видно рядок кожні `STATS_SEC` секунд
-із зайнятістю KV-кешу, що росте. Справжня швидкість префілу — ~380 ток/с.
+**During prefill vLLM is silent, which looks like a hang.** The statistics line
+goes to INFO only when throughput is nonzero, and prompt tokens
+are counted all at once only when the request emits its first token - so two minutes
+of prefill give zero lines, and then "Avg prompt throughput: 23627 tokens/s"
+(this is 47 254 tokens divided by a 2 s window, not a speed). Fixed in
+`loggers.py`: `engine_is_idle` now also takes `num_running_reqs` and
+`num_waiting_reqs` into account, so during prefill a line appears every `STATS_SEC` seconds
+with the growing KV-cache occupancy. The true prefill speed is ~380 tokens/s.
 
-**Сума `moe-speed.py` на кількох потоках хибна** (30.09.2026, М12). Швидкість кожного потоку
-міряна у власному вікні, вікна не збігаються: потік, чий промпт уже в префіксному кеші, декодує
-сам, поки інші в префілі, а тривалість префілу при spec2 скаче (TTFT 0,5–7,8 с). Так 29.09
-отримано «MTP на 4 потоках −34 %» на 35B-A3B, хоча насправді +24 % (з правильними розмірами
-графів). Для кількох потоків — `tests/tools/moe-speed2.py` (унікальні промпти, лічильник
-сервера у спільному вікні). Для одного потоку `moe-speed.py` придатний.
+**The sum from `moe-speed.py` over several streams is wrong** (30.09.2026, M12). The speed of each stream
+is measured in its own window, and the windows do not coincide: a stream whose prompt is already in the prefix cache decodes
+on its own while the others are in prefill, and the prefill duration at spec2 jumps (TTFT 0.5-7.8 s). So on 29.09
+the result "MTP on 4 streams −34%" was obtained for 35B-A3B, although in fact +24% (with correct
+graph sizes). For several streams - `tests/tools/moe-speed2.py` (unique prompts, server counter
+in the shared window). For a single stream `moe-speed.py` is suitable.
 
-**Спекуляція мовчки міняє розміри захоплених графів** (30.09.2026, М12).
-`adjust_cudagraph_sizes_for_spec_decode` округлює їх до кратних 1 + K: типові
-[1, 2, 4, 8, 16, 24] при K = 2 стають {3, 6, 9, 18, 24}. Крок 4 потоків (12 токенів)
-доповнюється до 18, а щільні fp16-шари з n > 16 ідуть на hipBLASLt замість `wvSplitK` — на
-35B-A3B це 216 → 153 ток/с. Ліки — явні розміри:
+**Speculation silently changes the sizes of captured graphs** (30.09.2026, M12).
+`adjust_cudagraph_sizes_for_spec_decode` rounds them to multiples of 1 + K: typical
+[1, 2, 4, 8, 16, 24] at K = 2 become {3, 6, 9, 18, 24}. A step of 4 streams (12 tokens)
+is padded to 18, and dense fp16 layers with n > 16 go to hipBLASLt instead of `wvSplitK` - on
+35B-A3B this is 216 -> 153 tokens/s. The fix is explicit sizes:
 `--compilation-config '{"cudagraph_capture_sizes":[1,2,3,4,6,8,9,12,16,18,24]}'`
-(`CG_SIZES` у `tests/tools/moe-35b-tp2.sh` і `tests/tools/pp3-sweep.sh`). ⚠️ Явний набір округлюється
-так само, тож у ньому мусять бути самі кратні 1 + K для потрібних кроків (12, 15, 21 …) —
-16 однаково стане 18. Бойовий `configs/run-vllm-qwen.sh` їх не задає —
-для MTP-режимів 27B не перевірено.
+(`CG_SIZES` in `tests/tools/moe-35b-tp2.sh` and `tests/tools/pp3-sweep.sh`). ⚠️ An explicit set is rounded
+the same way, so it must contain only multiples of 1 + K for the needed steps (12, 15, 21 …) -
+16 would become 18 all the same. The production `configs/run-vllm-qwen.sh` does not set them -
+for the 27B MTP modes this is not verified.
 
-**`rocprofv3` не працює з torch із venv** (26.09.2026). Падає до першого
-ядра: `api registration failed with error code 16: Configuration request
+**`rocprofv3` does not work with torch from a venv** (26.09.2026). It crashes before the first
+kernel: `api registration failed with error code 16: Configuration request
 occurred outside of valid rocprofiler configuration period`. `libtorch_cpu.so`
-тягне власний `torch/lib/librocprofiler-sdk.so.1`, і той ініціалізується
-поруч із системним (ROCm/TheRock#6695, виправлення ROCm/rocm-systems#10725).
-`LD_PRELOAD` системних `librocprofiler-sdk`/`-register`/`hsa-runtime`/
-`amdhip64` не допомагає. Лічильників апаратури для ядер під torch немає;
-час ядер — `torch.profiler`, пропускна здатність — ядром-еталоном
+pulls in its own `torch/lib/librocprofiler-sdk.so.1`, and that one initializes
+alongside the system one (ROCm/TheRock#6695, fix ROCm/rocm-systems#10725).
+`LD_PRELOAD` of the system `librocprofiler-sdk`/`-register`/`hsa-runtime`/
+`amdhip64` does not help. There are no hardware counters for kernels under torch;
+kernel time - `torch.profiler`, memory bandwidth - by a reference kernel
 (`work/reports/e2-attention-decode-notes.md`).
 
 ---
 
-## Відкрите
+## Open items
 
-## Нові типові перемикачі валять бойову 27B TP=2: page fault за адресою 0x0 (29.09.2026, відкрито)
+## New default switches crash production 27B TP=2: page fault at address 0x0 (29.09.2026, open)
 
-Перемикачі `VLLM_ROCM_SMALLN_FIX=1`, `VLLM_ROCM_SKINNY_EXT=1`,
-`VLLM_ROCM_INT4_DECODE_KERNEL=new`, `VLLM_ROCM_INT4_DECODE_QLEN_MAX=3`, увімкнені типово
-(форк a80c046785), поклали бойову службу на першому ж запиті перевірки-основи (35 токенів
-промпту): `[gfxhub] page fault … address 0x0 … UTCL2 client TCP`, картка 04:00.0 (TP0).
-Та сама ознака — у нічному прогоні 05:04 (SMALLN + QLEN=3 + HIP, без скінні, `profile_run`).
-Типові значення відкочено (f11fd510e1).
+The switches `VLLM_ROCM_SMALLN_FIX=1`, `VLLM_ROCM_SKINNY_EXT=1`,
+`VLLM_ROCM_INT4_DECODE_KERNEL=new`, `VLLM_ROCM_INT4_DECODE_QLEN_MAX=3`, enabled by default
+(fork a80c046785), brought the production service down on the first request of the baseline check (35 tokens
+of prompt): `[gfxhub] page fault … address 0x0 … UTCL2 client TCP`, card 04:00.0 (TP0).
+The same sign appeared in the night run at 05:04 (SMALLN + QLEN=3 + HIP, without skinny, `profile_run`).
+Default values were rolled back (f11fd510e1).
 
-Що вже виключено (29.09):
-* 9B на одній третій карті (та сама RX 6800, 60 CU), усі чотири перемикачі + зір +
-  вивантаження KV, промпти 8..65 токенів — збою немає (`tests/tools/compat-9b-card2.sh`,
+What is already ruled out (29.09):
+* 9B on a third card (the same RX 6800, 60 CU), all four switches + vision +
+  KV offload, prompts of 8..65 tokens - no failure (`tests/tools/compat-9b-card2.sh`,
   `logs/compat-9b-all4-mm-off.status`);
-* скінні-ядро на формах 27B при TP=2, M = 1..64 — побітовий збіг зі старим шляхом
-  (`tests/tools/compat-skinny-27b-shapes.py`), прилад перевірено (5 викликів розширення на M=35);
-* нічний прогін 27B spec0 з SMALLN + скінні + HIP при QLEN=1 працював.
-Спільне для обох падінь: 27B TP=2, `QLEN_MAX=3`, HIP-ядро уваги. Прогони 27B з QLEN=3:
-2 падіння з 4 стартів; з QLEN=1: 0 з 3.
+* the skinny kernel on 27B shapes at TP=2, M = 1..64 - bitwise match with the old path
+  (`tests/tools/compat-skinny-27b-shapes.py`), measurement tool checked (5 calls of the extension at M=35);
+* a night run of 27B spec0 with SMALLN + skinny + HIP at QLEN=1 worked.
+Common to both failures: 27B TP=2, `QLEN_MAX=3`, HIP attention kernel. Runs of 27B with QLEN=3:
+2 failures out of 4 starts; with QLEN=1: 0 out of 3.
 
-Стенд `tests/tools/compat-27b-tp2.sh` (бойові аргументи, усі чотири перемикачі, QLEN=3),
-11:00–11:20: **4 чисті старти з 4** — з `AMD_SERIALIZE_KERNEL=3`, без нього, з промптами
-на 1–3 токени (зокрема змішано з трьома декодами — єдине, що без спекуляції вмикає
-QLEN=3) і з холодною компіляцією (`VLLM_DISABLE_COMPILE_CACHE=1`). Причину не
-відтворено. Той самий підпис (0x0, TCP, 04:00.0) картка давала 19.08 і 15.09 без цих
-перемикачів (`docs/архів/journal-2026-08-19.md`, `mtp-notes.md` §4.1).
-Рішення 29.09: у бою SMALLN, скінні, HIP — типово; `QLEN_MAX` типово 1 (3 — лише в
-режимах MTP, `run-int4-mtp.sh`). Бойова з ними: перевірка-основа й 41/41 промптів.
+On the test machine, `tests/tools/compat-27b-tp2.sh` (production arguments, all four switches, QLEN=3),
+11:00-11:20: **4 clean starts out of 4** - with `AMD_SERIALIZE_KERNEL=3`, without it, with prompts
+of 1-3 tokens (including mixed with three decodes - the only thing that without speculation enables
+QLEN=3) and with cold compilation (`VLLM_DISABLE_COMPILE_CACHE=1`). The cause was not
+reproduced. The same signature (0x0, TCP, 04:00.0) the card gave on 19.08 and 15.09 without these
+switches (`docs/arkhiv/journal-2026-08-19.md`, `mtp-notes.md` §4.1).
+Decision of 29.09: in production SMALLN, skinny, HIP - default; `QLEN_MAX` default 1 (3 - only in
+MTP modes, `run-int4-mtp.sh`). Production with them: baseline check and 41/41 prompts.
 
-**Повтор 29.09 15:38 — з `QLEN_MAX=1`**, тож гіпотеза «спільне — QLEN=3» спростована.
-Бойова служба (форк e5cf386ae5, SMALLN + скінні + HIP типово, у юніті
-`VLLM_ROCM_INT4_DECODE_QLEN_MAX=1`) впала на першому запиті перевірки-основи після підйому:
-той самий підпис, 2 рядки `page fault` на 04:00.0 від pid TP0, адреса 0x0, клієнт TCP.
-Тепер падіння є і з QLEN=1 (раніше 0 з 3 до стенда compat-27b-tp2 і бойового підйому
-після рішення); точний лік стартів не зведено. TP1
-(07:00.0, без page fault) застряг; знято 20:31 скриптом `configs/kill-stuck-rank.sh`,
-KFD порожній, gpu-health 0.
+**Repeat on 29.09 15:38 - with `QLEN_MAX=1`**, so the hypothesis "common to both - QLEN=3" is refuted.
+The production service (fork e5cf386ae5, SMALLN + skinny + HIP default, in the unit
+`VLLM_ROCM_INT4_DECODE_QLEN_MAX=1`) failed on the first request of the baseline check after start-up:
+the same signature, 2 lines of `page fault` on 04:00.0 from pid TP0, address 0x0, client TCP.
+Now failures occur also with QLEN=1 (previously 0 out of 3, before the compat-27b-tp2 test-machine run and the production start-up
+after the decision); the exact count of starts was not tallied. TP1
+(07:00.0, no page fault) got stuck; cleared at 20:31 with the script `configs/kill-stuck-rank.sh`,
+KFD empty, gpu-health 0.
 
-**Відтворення на іншій моделі — 29.09 22:52.** Qwen3.5-35B-A3B (`cyankiwi/…-AWQ-4bit`, дерево
-`src/vllm-moe`@9243d6330b, ядро MoE RDNA2, SMALLN + скінні + HIP типово, `QLEN_MAX=1`) з
-`SPEC_N=2` (MTP) упала на першому ж запиті (50 токенів промпту): illegal memory access, у ядрі
-`page fault … address 0x0 … UTCL2 client TCP (0x8)`, `PERMISSION_FAULTS 0x3`, картка 04:00.0,
-pid TP0 — підпис той самий. Той самий чекпойнт без MTP (`SPEC_N=0`) — чистий (проба, швидкість,
-0 page fault). TP1 застряг — знято `configs/kill-stuck-rank.sh`, драйвер цілий. Розділення
-перемикачів — черга `tests/tools/queue-pf0-bisect-mtp.sh`, підсумок — `logs/queue-pf0-bisect.results`:
-**усі чотири підйоми чисті**, зокрема `rep` з тими самими прапорцями, `oldsw` (Triton-увага,
-SKINNY=0, SMALLN=0), лише Triton-увага, MoE Triton. Тобто вада випадкова (spec2 на 35B-A3B —
-1 падіння з 5 підйомів), і один прогін на варіант її не розділяє; для розділення треба ≥5–10
-підйомів на варіант або прилад, що ловить перше звернення до адреси 0 (напр.
-`AMD_SERIALIZE_KERNEL=3` + `HIP_LAUNCH_BLOCKING=1` на ранзі TP0).
+**Reproduction on another model - 29.09 22:52.** Qwen3.5-35B-A3B (`cyankiwi/…-AWQ-4bit`, tree
+`src/vllm-moe`@9243d6330b, MoE kernel RDNA2, SMALLN + skinny + HIP default, `QLEN_MAX=1`) with
+`SPEC_N=2` (MTP) failed on the very first request (50 prompt tokens): illegal memory access, in the kernel
+`page fault … address 0x0 … UTCL2 client TCP (0x8)`, `PERMISSION_FAULTS 0x3`, card 04:00.0,
+pid TP0 - the same signature. The same checkpoint without MTP (`SPEC_N=0`) - clean (probe, speed,
+0 page faults). TP1 got stuck - cleared with `configs/kill-stuck-rank.sh`, driver intact. The isolation
+of the switches - queue `tests/tools/queue-pf0-bisect-mtp.sh`, summary - `logs/queue-pf0-bisect.results`:
+**all four start-ups are clean**, including `rep` with the same flags, `oldsw` (Triton attention,
+SKINNY=0, SMALLN=0), Triton attention alone, MoE Triton. So the defect is random (spec2 on 35B-A3B -
+1 failure in 5 start-ups), and one run per variant does not separate it; separation needs ≥5-10
+start-ups per variant or an instrument that catches the first access to address 0 (e.g.
+`AMD_SERIALIZE_KERNEL=3` + `HIP_LAUNCH_BLOCKING=1` on rank TP0).
 
-Побічно знайдено: теки збірки HIP-розширень спільні для всіх робочих дерев, а
-`vllm_w4a4_rdna` — ще й без хешу в імені; зміна дерева перезбирає `.so` (14 разів з 02.09
-у `.ninja_log`). Перед падіннями перезбирань не було, але поки процес тримає `.so`,
-перезбирання з іншого дерева — ризик.
+Incidentally found: the HIP-extension build directories are shared by all working trees, and
+`vllm_w4a4_rdna` - also without a hash in the name; a change of tree rebuilds `.so` (14 times since 02.09
+in `.ninja_log`). There were no rebuilds before the failures, but while a process holds `.so`,
+a rebuild from another tree is a risk.
 
-Побічна вада, знайдена тим часом: процес TP1 після падіння TP0 застряг у розсилці RCCL,
-вартовий torch о 10 хв написав `terminate called`, але процес не завершився (Rl, 16 ГБ
-на карті 1); знято SIGKILL за дозволом людини, драйвер вцілів.
+A side defect found meanwhile: the TP1 process after the TP0 failure got stuck in the RCCL broadcast,
+the torch watchdog after 10 min wrote `terminate called`, but the process did not exit (Rl, 16 GB
+on card 1); removed with SIGKILL with permission from a human, the driver survived.
 
-## int4-увага не компілювалася на моделях із ковзним вікном (01.10.2026, виправлено у `moe-rdna2`)
+## int4 attention did not compile on models with a sliding window (01.10.2026, fixed in `moe-rdna2`)
 
-`int4_per_token_head.py`: маска вікна `tl.where(sw_mask[:, None], V_s0, 0.0)` підвищувала int8 V
-до fp32, і `tl.dot` добутку int8 P·V падав при компіляції — `Both operands must be same dtype. Got
-int8 and fp32`; рушій помирав на першому запиті Gemma 4 з `KV=int4_per_token_head`. Виправлено
-`tl.zeros_like` (форк `moe-rdna2` 34a76c57ec), тест `test_int4_unified_attention_sliding_window`.
-⚠️ У дереві `src/vllm` (27B, бойове) рядок старий: для Qwen без ковзного вікна гілка не діє, але
-перед будь-якою моделлю з вікном — перенести.
+`int4_per_token_head.py`: the window mask `tl.where(sw_mask[:, None], V_s0, 0.0)` upcast int8 V
+to fp32, and the `tl.dot` of the int8 P·V product failed at compilation - `Both operands must be same dtype. Got
+int8 and fp32`; the engine died on the first request of Gemma 4 with `KV=int4_per_token_head`. Fixed
+with `tl.zeros_like` (fork `moe-rdna2` 34a76c57ec), test `test_int4_unified_attention_sliding_window`.
+⚠️ In the `src/vllm` tree (27B, production) the line is old: for Qwen without a sliding window the branch does not apply, but
+before any model with a window - port it over.
 
-## vLLM сам б'є SIGKILL при кожній зупинці (29.09.2026, виправлено того ж дня)
+## vLLM itself sends SIGKILL at every stop (29.09.2026, fixed the same day)
 
-`--shutdown-timeout` типово 0: сервер API шле EngineCore SIGTERM і одразу
-`kill_process_tree` (SIGKILL усім нащадкам, зокрема робочим процесам на картах) —
-`vllm/v1/utils.py`, «force killing remaining processes». Рядок стоїть у кожному
-журналі бойової служби (`logs/service.rot-0923-*.log`, `service-0918-*.log`: по 2).
-Тобто правило «не вбивати vLLM через SIGKILL» обходиться штатною зупинкою. Лік —
-`--shutdown-timeout 60` у запуску (перевірено на 9B: зупинка без примусу).
-**Виправлено 29.09:** `configs/run-vllm-qwen.sh` — `--shutdown-timeout 30`; у форку
-`VLLM_ROCM_NO_SIGKILL=1` (типово) — обидва менеджери процесів у `v1/utils.py` і
-`multiproc_executor` не добивають, а пишуть живі процеси в журнал (96d025cd38).
-
-
-* **PPL із великою порцією префілу може дати OOM на TP=2** (27.09).
-  `_get_prompt_logprobs_dict` збирає логіти через all-gather: запит
-  алокації 1,89 ГіБ при 768 МіБ вільної пам'яті. Для допоміжної парної
-  перевірки використано окремі сервери з BATCHTOK=LONGPREFILL=128,
-  однаково для обох ядер; перевірки пройшли. Умови замірів швидкості
-  залишилися 8192/2048. Код алокації не виправлявся, дефект відкритий.
-  Докази — `2026-09-27-decode-continuation.md`.
+`--shutdown-timeout` defaults to 0: the API server sends EngineCore SIGTERM and immediately
+`kill_process_tree` (SIGKILL to all descendants, including the worker processes on the cards) -
+`vllm/v1/utils.py`, "force killing remaining processes". The line is present in every
+log of the production service (`logs/service.rot-0923-*.log`, `service-0918-*.log`: 2 each).
+So the rule "do not kill vLLM via SIGKILL" is circumvented by the standard shutdown. The remedy -
+`--shutdown-timeout 60` at launch (verified on 9B: shutdown without forcing).
+**Fixed 29.09:** `configs/run-vllm-qwen.sh` - `--shutdown-timeout 30`; in the fork
+`VLLM_ROCM_NO_SIGKILL=1` (default) - both process managers in `v1/utils.py` and
+`multiproc_executor` do not finish off the processes but write the live ones to the log (96d025cd38).
 
 
-* **PP=3 при рівно 4 потоках в'яже лише два мікропакети з трьох**
-  (25.09.2026, з коду). Кап `ceil(декодуючих / pp_size)` рахує й запити в
-  дорозі, тож 4 запити діляться 2 + 2, а третій слот черги рушія йде
-  порожнім (`scheduler.py:538-566`). Сумарний декод 4 потоків (22,8)
-  тому майже дорівнює 2 потокам (21,1). Виправлення — кап від готових
-  запитів і вільних слотів (2 + 1 + 1), оцінка ≈32 ток/с. **Виправлено в
-  коді 25.09** (форк `1e256c78ab`, тести `test_pp_microbatch_cap.py`);
-  наскрізна перевірка на сервері — етап 5.1 плану
+* **PPL with a large prefill portion may cause OOM on TP=2** (27.09).
+  `_get_prompt_logprobs_dict` collects logits via all-gather: an allocation request
+  of 1.89 GiB with 768 MiB of free memory. For the auxiliary paired
+  check, separate servers with BATCHTOK=LONGPREFILL=128 were used,
+  identically for both kernels; the checks passed. The speed-measurement conditions
+  stayed 8192/2048. The allocation code was not patched, the defect is open.
+  Evidence - `2026-09-27-decode-continuation.md`.
+
+
+* **At exactly 4 streams PP=3 binds only two of three micro-batches**
+  (25.09.2026, from the code). The cap `ceil(decoding / pp_size)` also counts requests in
+  flight, so 4 requests are split 2 + 2, and the third engine-queue slot stays
+  empty (`scheduler.py:538-566`). The total decode of 4 streams (22.8)
+  is therefore almost equal to 2 streams (21.1). The fix - a cap from ready
+  requests and free slots (2 + 1 + 1), estimate ≈32 tokens/s. **Fixed in
+  code, 25.09** (fork `1e256c78ab`, tests `test_pp_microbatch_cap.py`);
+  end-to-end check on the server - stage 5.1 of the plan
   `work/plans/plan-decode-scaling-2026-09-25.md`.
-  Розбір — `2026-09-25-decode-scaling-analysis.md`, розділ 1.
-  **Сервер 26.09 (етапи 5.1, 5.1б): кап стелі не зсунув** — 3 і 4 потоки
-  дають ≈22 (колишній запуск уваги) і ≈25 ток/с (новий), тобто ×2,1–2,2
-  одного потоку. Розклад мікропакетів не є обмеженням; підозра — нерівні
-  стадії, перевіряє профіль етапу 5.2.
-  **Уточнення 27.09:** Е5.3 — 26,383 на чотирьох, 33,042 на шести,
-  точний token_ids_v2; ціль ≥30 на чотирьох відкрита. Профіль за HIP
-  correlation розклав GPU-граф N=2 (29,985/27,694/32,047 мс), але
-  CPU-модель до 5,94% похибки. Не називати hipGraphLaunch синхронним:
-  він закінчується до завершення GPU-графа. Докази —
+  Analysis - `2026-09-25-decode-scaling-analysis.md`, section 1.
+  **Server, 26.09 (stages 5.1, 5.1b): the cap did not shift the ceiling** - 3 and 4 streams
+  give ≈22 (the earlier attention launch) and ≈25 tokens/s (the new one), that is, ×2.1-2.2
+  of one stream. The micro-batch schedule is not the limit; the suspicion is unequal
+  stages, to be checked by the profile of stage 5.2.
+  **Clarification 27.09:** E5.3 - 26.383 on four, 33.042 on six,
+  exact token_ids_v2; the target ≥30 on four remains open. The HIP
+  correlation profile broke down the GPU graph N=2 (29.985/27.694/32.047 ms), but
+  the CPU model has an error of up to 5.94%. Do not call hipGraphLaunch synchronous:
+  it returns before the GPU graph finishes. Evidence -
   `2026-09-27-pp-step-cost.md`, `2026-09-27-pp-capacity.md`.
-* **Збій копіювання SDMA на третій карті посеред префілу PP=3**
-  (26.09.2026, один випадок). О 17:03:30 на 4 × 125 000 під профайлером
-  (ще до його запуску) стадія 2 (card2, `0b:00.0`, RX 6800 за портом
-  чипсета) впала з `[gfxhub] page fault … Faulty UTCL2 client ID: SDMA0`,
+* **An SDMA copy failure on the third card in the middle of prefill PP=3**
+  (26.09.2026, one case). At 17:03:30 on 4 × 125 000 under the profiler
+  (even before its launch) stage 2 (card2, `0b:00.0`, RX 6800 behind a
+  chipset port) failed with `[gfxhub] page fault … Faulty UTCL2 client ID: SDMA0`,
   `GCVM_L2_PROTECTION_FAULT_STATUS:0x00801A31`, `PERMISSION_FAULTS: 0x3`
-  на адресі простору користувача (`0x73274be00000`); далі gloo стадії 1
-  «Connection closed by peer» і `EngineDeadError`. Ядро тримало
-  `kfd_process_wq_release` >10 мс вісім разів — та сама черга, що валила
-  систему 19.08; цього разу обійшлося, `gpu-health.sh` дав 0. Той самий
-  підпис описано в ROCm/amdgpu#204 (RDNA3, ядра 6.17–6.18): його
-  пов'язують із закріпленою (pinned) пам'яттю хоста, ComfyUI з
-  `--disable-pinned-memory` збою не має. За ~6 годин серверів PP=3 26.09 це
-  перший випадок, у журналі ядра з 20.09 інших немає. Гіпотеза не
-  перевірена: копії хост→карта з закріпленого буфера vLLM, звільненого до
-  кінця DMA. Якщо повториться — прогін із вимкненим закріпленням пам'яті
-  на тому самому навантаженні; змінної для цього у форку немає, вимикач
-  треба ставити в `is_pin_memory_available` (`platforms/rocm.py:565`).
-  Журнал — `logs/pp3-server-2026-09-26.log`, рядки ~76670–76950.
-  Супутня вада стенда: сторож профілю в `pp3-sweep.sh` 26 хв опитував
-  метрики мертвого сервера — виправлено (вихід після 60 с мовчання).
-* **Увага декоду з int4-KV читає кеш на ~12 % смуги** (25.09.2026,
-  мікрозамір): 2,08 мс на шар на 125 000 токенів на стадії PP (61 ГБ/с),
-  1,21 мс на ранг TP=2 (53 ГБ/с). На 4 потоках це дві третини кроку TP.
-  Тайл і число сегментів цього не лікують (≤7 % і ≤10 %). Там само,
-  розділ 2.
-  **Уточнення 27.09:** налаштування Triton прискорило ядро приблизно
-  в 1,5 раза, HIP зі зведенням дає 0,531/0,319 мс і проходить 66/66
-  числових звірок. Наскрізно TP2 +21,533/+52,054% на 1/4 потоки;
-  перший поріг +25% не виконано, типовим лишено Triton. Генерації
-  зв'язні, але різні; контроль PPL вимірює префіл. Дефект швидкодії
-  покращено, повне приймання нового типового ядра не пройдено.
+  at a user-space address (`0x73274be00000`); then gloo of stage 1
+  "Connection closed by peer" and `EngineDeadError`. The kernel held
+  `kfd_process_wq_release` >10 ms eight times - the same queue that brought down
+  the system on 19.08; this time it passed, `gpu-health.sh` gave 0. The same
+  signature is described in ROCm/amdgpu#204 (RDNA3, Linux kernels 6.17-6.18): it
+  is linked to pinned host memory, ComfyUI with
+  `--disable-pinned-memory` has no failure. In ~6 hours of PP=3 servers on 26.09 this is
+  the first case; there are no others in the kernel log since 20.09. The hypothesis is not
+  verified: host->card copies from a pinned vLLM buffer freed before
+  the end of the DMA. If it recurs - a run with pinned memory disabled
+  under the same load; there is no variable for this in the fork, the switch
+  must go into `is_pin_memory_available` (`platforms/rocm.py:565`).
+  Log - `logs/pp3-server-2026-09-26.log`, lines ~76670-76950.
+  A related defect of the test machine: the profile watchdog in `pp3-sweep.sh` polled for 26 min
+  the metrics of a dead server - fixed (exit after 60 s of silence).
+* **Decode attention with int4-KV reads the cache at ~12% of bandwidth** (25.09.2026,
+  microbenchmark): 2.08 ms per layer at 125 000 tokens on the PP stage (61 GB/s),
+  1.21 ms per rank at TP=2 (53 GB/s). At 4 streams this is two thirds of the TP step.
+  Tile and segment count do not fix this (≤7% and ≤10%). Same place,
+  section 2.
+  **Clarification 27.09:** the Triton tuning sped up the kernel by about
+  1.5 times, HIP with a reduction gives 0.531/0.319 ms and passes 66/66
+  numerical checks. End-to-end TP2 +21.533/+52.054% on 1/4 streams;
+  the first threshold of +25% not met, Triton kept as the default. Generations
+  are coherent but different; the PPL control measures prefill. The speed defect
+  improved, full acceptance of the new default kernel has not passed.
   `2026-09-27-decode-continuation.md`.
-* **Змішаний пакет декоду, кратний трьом, ішов удвічі повільніше**
-  (25.09.2026, мікрозамір; **виправлено в робочому дереві форку**).
-  Сітка 3D-шляху `_attn_packed` була `(q-блоки, голови, сегменти)`:
-  робочі групи однієї послідовності стояли з кроком `2n`, і при `n`,
-  кратному 3, довга послідовність, імовірно, діставалася одному з трьох
-  шейдерних рушіїв RX 6800 (гіпотеза, лічильниками не підтверджена).
-  Пакет 125 000 + 17 + 17 займав 4,17 мс проти 2,02 мс для однієї
-  послідовності (24/4); на 12/2 — 1,68 проти 1,13, на шести — 1,80.
-  Сітку переставлено на `(сегменти, голови, q-блоки)`: 2,02 і 1,13 мс,
-  вихід побітово той самий, що в старої сітки (24/4 і 12/2, довжини
-  17/3039/3040/3041/125 000). Шлях int8/fp16
-  (`triton_unified_attention.py`) має ту саму сітку й не змінений — у бою
-  він не працює. Нотатки — `work/reports/e2-attention-decode-notes.md`.
+* **A mixed decode batch, a multiple of three, ran twice as slowly**
+  (25.09.2026, microbenchmark; **fixed in the working tree of the fork**).
+  The grid of the 3D path `_attn_packed` was `(q-blocks, heads, segments)`:
+  the workgroups of one sequence were spaced by `2n`, and at `n`,
+  a multiple of 3, a long sequence was presumably routed to one of three
+  RX 6800 shader engines (hypothesis, not confirmed by counters).
+  The batch 125 000 + 17 + 17 took 4.17 ms against 2.02 ms for one
+  sequence (24/4); on 12/2 - 1.68 against 1.13, on six - 1.80.
+  The grid was reordered to `(segments, heads, q-blocks)`: 2.02 and 1.13 ms,
+  the output is bitwise identical to that of the old grid (24/4 and 12/2, lengths
+  17/3039/3040/3041/125 000). The int8/fp16 path
+  (`triton_unified_attention.py`) has the same grid and is unchanged - in production
+  it does not run. Notes - `work/reports/e2-attention-decode-notes.md`.
 
-* прискорити IQ3_S не вдалося: написано ТРИ ядра (MMQ у стилі llama.cpp,
-  W3A8 з групою 32, W3A8 на суперблок) — усі числово правильні, жодне не
-  швидше за теперішній шлях «розпакувати ядром + `torch.mm`». Межа не в
-  розпакуванні (воно 1,1% часу шару), а в розмірі групи: IQ3_S має масштаб на
-  кожні 32 ваги проти 128 в AWQ. Усі три лишилися за вимикачами
-  (`VLLM_GGUF_MMQ_IQ3S`, типово вимкнено); гілку злито в `main` плагіна
-  08.09.2026, у `origin` НЕ надіслано. ✅ **Закрито 22.09.2026:** гілки
-  плагіна надіслано у власне приватне сховище (там він тепер
-  `origin`; апстрім — `upstream`)
-* єдина знайдена перемога на цьому шляху — запис розпакованої ваги одразу як
-  `[K, N]` (`VLLM_GGUF_KN_MIN`, типово 8192): на `ffn_down` при M=8192 дає
-  +24%, нижче 8192 програє, тому поріг такий високий
-* конвеєрний паралелізм (PP=2) давав сміття й зависання — а це найприродніший
-  режим для машини без P2P (`send`/`recv` тут бездоганні, колективи ні).
-  ⚠️ **ПРИЧИНУ ЗНАЙДЕНО Й ОБІЙДЕНО, 20.09.2026.** Винен шлях асинхронного
-  планування при PP, і більше ніщо. З прапорцем `--no-async-scheduling`
-  PP=2 на 9B працює правильно: HTTP 200 за 7,47 с, текст відповіді
-  ПОСИМВОЛЬНО збігається з контрольним прогоном на одній карті (323
-  символи, жадібний відбір). Без прапорця — зависання на першому запиті,
-  двічі поспіль однаково: `shm_broadcast.py:801 No available shared memory
-  broadcast block found in 60 seconds`, `Running: 1 reqs`, генерація стає.
+* speeding up IQ3_S did not succeed: THREE kernels were written (MMQ in the style of llama.cpp,
+  W3A8 with group 32, W3A8 per superblock) - all numerically correct, none
+  faster than the current path "unpack with a kernel + `torch.mm`". The limit is not in
+  unpacking (it is 1.1% of layer time), but in the group size: IQ3_S has a scale for
+  every 32 weights versus 128 in AWQ. All three remained behind switches
+  (`VLLM_GGUF_MMQ_IQ3S`, disabled by default); the branch was merged into the plugin's `main`
+  on 08.09.2026, NOT pushed to `origin`. ✅ **Closed 22.09.2026:** the branches
+  of the plugin were pushed to its own private repository (there it is now
+  `origin`; upstream - `upstream`)
+* the only win found on this path - writing the unpacked weight at once as
+  `[K, N]` (`VLLM_GGUF_KN_MIN`, default 8192): on `ffn_down` at M=8192 it gives
+  +24%, below 8192 it loses, so the threshold is so high
+* pipeline parallelism (PP=2) produced garbage and hangs - and this is the most natural
+  mode for a machine without P2P (`send`/`recv` here are flawless, collectives are not).
+  ⚠️ **THE CAUSE WAS FOUND AND BYPASSED, 20.09.2026.** To blame is the asynchronous
+  scheduling path under PP, and nothing else. With the flag `--no-async-scheduling`
+  PP=2 on 9B works correctly: HTTP 200 in 7.47 s, the text of the reply
+  matches CHARACTER FOR CHARACTER the control run on one card (323
+  characters, greedy selection). Without the flag - a hang on the first request,
+  twice in a row, identically: `shm_broadcast.py:801 No available shared memory
+  broadcast block found in 60 seconds`, `Running: 1 reqs`, generation stalls.
 
-  Місце: `gpu_model_runner.py`, `_pp_receive_prev_sampled_token_ids_to_input_batch`
-  (рядки 5088-5100). Буфер `recv = torch.empty(...)` неініціалізований
-  (5093); `torch.distributed.broadcast` виконується лише за умови на 5096;
-  а присвоєння `prev_sampled_token_ids = recv` стоїть ПОЗА умовою (5100).
-  Предикат `_is_all_reqs_chunked_prefill` (4385-4392) кожен ранг рахує зі
-  СВОГО локального `discard_request_mask`, тож ранги можуть розійтися.
-  Звідси два симптоми одного дефекту: умова істинна на приймачі —
-  неініціалізована пам'ять стає «попереднім токеном» (сміття 19.08);
-  ранги розійшлися — один зайшов у колектив, другий ні, обидва чекають
-  (зависання 20.09).
+  Location: `gpu_model_runner.py`, `_pp_receive_prev_sampled_token_ids_to_input_batch`
+  (lines 5088-5100). The buffer `recv = torch.empty(...)` is uninitialized
+  (5093); `torch.distributed.broadcast` runs only under the condition at 5096;
+  while the assignment `prev_sampled_token_ids = recv` stands OUTSIDE the condition (5100).
+  The predicate `_is_all_reqs_chunked_prefill` (4385-4392) each rank computes from
+  its OWN local `discard_request_mask`, so the ranks can diverge.
+  Hence two symptoms of one defect: the condition is true on the receiver -
+  uninitialized memory becomes the "previous token" (garbage 19.08);
+  the ranks diverged - one entered the collective, the other did not, both wait
+  (hang 20.09).
 
-  Асинхронне планування вмикається САМО СОБОЮ: у `config/vllm.py` остання
-  гілка `else` ставить `async_scheduling = True`, зокрема коли спекуляції
-  немає. Тому дефект бив щоразу, і ніхто не задавав цього прапорця свідомо.
+  Asynchronous scheduling turns itself on: in `config/vllm.py` the last
+  `else` branch sets `async_scheduling = True`, including when there is no speculation.
+  Therefore the defect hit every time, and nobody set this flag deliberately.
 
-  ⚠️ Відомий раніше слід — пропуск `_update_states_after_model_execute`
-  через ранній вихід на 4794 — СПРОСТОВАНО як причина: функція на
-  1655-1656 виходить одразу, якщо немає спекуляції або модель не гібридна,
-  тобто без MTP вона мертва за будь-якого PP.
+  ⚠️ A previously known trace - the skip of `_update_states_after_model_execute`
+  via an early exit at 4794 - REFUTED as the cause: the function at
+  1655-1656 exits immediately if there is no speculation or the model is not hybrid,
+  that is, without MTP it is dead under any PP.
 
-  ⚠️ **ЦЕ НЕ НАШ ДЕФЕКТ, з'ясовано 20.09.2026.** Поєднання PP з
-  асинхронним плануванням у vLLM для V1-рушія просто не доведене, і це
-  написано в самому vLLM: `config/vllm.py:556`,
+  ⚠️ **THIS IS NOT OUR DEFECT, established 20.09.2026.** Combining PP with
+  asynchronous scheduling in vLLM for the V1 engine is simply not proven, and this is
+  written in vLLM itself: `config/vllm.py:556`,
   `# V1 Model Runner does not fully support async scheduling with PP.`
-  Дросель темпу декоду `next_decode_eligible_step`, який витримує
-  `pp_size` кроків між сусідніми декодами того самого запиту «щоб не
-  розійтися з кільцем слотів розсилки токенів», виставляється лише в
-  `v1/core/sched/async_scheduler.py:49` під V2-рушієм; у
-  `v1/request.py:175` він ініціалізований нулем. Наших
-  `Qwen3NextForCausalLM` і `Qwen3_5ForCausalLM` немає в переліку
-  `DEFAULT_V2_MODEL_RUNNER_ARCHITECTURES` (`config/vllm.py:69-78`), тож
-  для них дросель мертвий за типових налаштувань (але ввімкнути його Є
-  ЧИМ — див. нижче, і це не допомагає).
+  The decode-pace throttle `next_decode_eligible_step`, which holds
+  `pp_size` steps between neighboring decodes of the same request "so as not to
+  diverge from the token-broadcast slot ring", is set only in
+  `v1/core/sched/async_scheduler.py:49` under the V2 engine; in
+  `v1/request.py:175` it is initialized to zero. Our
+  `Qwen3NextForCausalLM` and `Qwen3_5ForCausalLM` are not in the list
+  `DEFAULT_V2_MODEL_RUNNER_ARCHITECTURES` (`config/vllm.py:69-78`), so
+  for them the throttle is dead under default settings (but enabling it IS
+  POSSIBLE - see below, and it does not help).
 
-  Наслідок: правити `gpu_model_runner.py` марно. Дефект живе рівнем вище
-  — у планувальнику, який пускає в конвеєр більше кроків, ніж той
-  встигає провертати. Спробу виправити симетрію колективів зроблено
-  (безумовна розсилка, `torch.zeros` замість `torch.empty`, дзеркальні
-  умови викликів) — зависання ЛИШИЛОСЯ, що цю причину й підтверджує.
-  Правку залишено як захист: якщо шлях колись оживе, буфер деградує до
-  токена 0, а не до вмісту звільненої пам'яті.
+  Consequence: editing `gpu_model_runner.py` is pointless. The defect lives one level higher -
+  in the scheduler, which admits more steps into the pipeline than it
+  can process. An attempt to fix the symmetry of the collectives was made
+  (an unconditional broadcast, `torch.zeros` instead of `torch.empty`, mirrored
+  call conditions) - the hang REMAINED, which confirms this very cause.
+  The change is kept as a safeguard: if the path ever revives, the buffer degrades to
+  token 0, and not to the contents of freed memory.
 
-  **Отже `--no-async-scheduling` — не обхід, а єдина правильна
-  конфігурація для PP на цих моделях.**
+  **Therefore `--no-async-scheduling` is not a workaround, but the only correct
+  configuration for PP on these models.**
 
-  ⚠️ **Ціну заміряно 21.09.2026:** префілу прапорець не коштує нічого
-  (TP=2 на одному потоці, 689,2 проти 694,0 ток/с — піввідсотка, шум),
-  декодові коштує 21,7 % (42,20 проти 53,92). Це менше за втрату від
-  самого конвеєра: PP=2 при тому самому прапорці дає 19,32, тобто ще
-  множник 0,46. Подробиці — `2026-09-21-pipeline-parallel-speed.md`.
+  ⚠️ **The cost was measured 21.09.2026:** the flag costs prefill nothing
+  (TP=2 on one stream, 689.2 against 694.0 tokens/s - half a percent, noise),
+  for decode it costs 21.7% (42.20 against 53.92). This is less than the loss from
+  the pipeline itself: PP=2 with the same flag gives 19.32, that is, another
+  factor of 0.46. Details - `2026-09-21-pipeline-parallel-speed.md`.
 
-  ⚠️ **Шлях `VLLM_USE_V2_MODEL_RUNNER=1` перевірено 21.09.2026 — не
-  рятує.** `config/vllm.py:615-618` перевіряє цю змінну ПЕРШОЮ й
-  повертає її значення одразу, обходячи і перелік архітектур, і відсів
-  гібридних моделей на 686-689, тож дросель увімкнути можна. Заміряно:
-  PP=2 + `VLLM_USE_V2_MODEL_RUNNER=1` БЕЗ `--no-async-scheduling`.
-  Сервер піднявся, V2 справді ввімкнувся (`gpu_worker.py:396`, `Using V2
-  Model Runner`), перший же запит убив рушій із сигнатурою 19.08:
-  `TimeoutError: RPC call to sample_tokens timed out`, далі
-  `EngineDeadError`. Сам дросель недостатній; імовірно бракує супутніх
-  правок апстріму — форк застиг на коміті 18.08, а злиття, що зробило V2
-  типовим для всіх моделей на ROCm, датоване 27.08. Журнал:
+  ⚠️ **The path `VLLM_USE_V2_MODEL_RUNNER=1` was checked 21.09.2026 - it does not
+  save.** `config/vllm.py:615-618` checks this variable FIRST and
+  returns its value at once, bypassing both the list of architectures and the screening
+  of hybrid models at 686-689, so the throttle can be enabled. Measured:
+  PP=2 + `VLLM_USE_V2_MODEL_RUNNER=1` WITHOUT `--no-async-scheduling`.
+  The server started, V2 indeed was enabled (`gpu_worker.py:396`, `Using V2
+  Model Runner`), and the very first request killed the engine with the signature of 19.08:
+  `TimeoutError: RPC call to sample_tokens timed out`, then
+  `EngineDeadError`. The throttle alone is insufficient; probably accompanying
+  upstream changes are missing - the fork stalled at commit 18.08, while the merge that made V2
+  the default for all models on ROCm, dated 27.08. Log:
   `work/dani/zhurnaly/tekst-pp2-v2-async.log`.
-* ⚠️ **ОНОВЛЕНО 22.09.2026: запускається після правок, але ПСУЄ ВИВІД.**
-  Три шари вади усунено (`SupportsPP` на `Qwen3_5MTP`; галуження
-  `forward` за входом замість рангу; поле `has_drafter` для п'яти місць,
-  що зверталися до чернетки на всіх рангах). Сервер піднімається й
-  відповідає, але текст виходить із подвоєними токенами («the the»,
-  «request request») і обривається втричі раніше за контрольний,
-  приймання чернетки 0,0%. Вагу вкладень чернетки перевірено — вона
-  завантажується правильно (норма 58,4688 проти еталонної 58,4260).
-  Причина — розходження обліку прийнятих токенів між стадіями, той самий
-  дефект, що в апстрімному issue #57755. **Запуск заблоковано в
-  `config/vllm.py` з ясним поясненням; вимикач `VLLM_ALLOW_PP_SPEC=1`
-  лише для подальшої роботи.** Подробиці —
+* ⚠️ **UPDATED 22.09.2026: it starts after the fixes, but SPOILS THE OUTPUT.**
+  Three layers of the defect are removed (`SupportsPP` on `Qwen3_5MTP`; branching
+  of `forward` by input instead of rank; the `has_drafter` field for five places
+  that accessed the draft on all ranks). The server comes up and
+  responds, but the text comes out with doubled tokens ("the the",
+  "request request") and cuts off three times sooner than the control,
+  draft acceptance 0.0%. The weight of the draft embeddings was checked - it
+  loads correctly (norm 58.4688 against the reference 58.4260).
+  The cause is a divergence in the accounting of accepted tokens between stages, the same
+  defect as in the upstream issue #57755. **The launch is blocked in
+  `config/vllm.py` with a clear explanation; the switch `VLLM_ALLOW_PP_SPEC=1`
+  only for further work.** Details -
   `2026-09-21-pp-microbatch-fix.md`.
 
-  Історія (як було до правок): MTP разом із конвеєром не запускався
-  взагалі, з'ясовано 21.09.2026:
+  History (as it was before the fixes): MTP together with the pipeline did not launch
+  at all, established 21.09.2026:
   `NotImplementedError: Pipeline parallelism is not supported for this
-  model. Supported models implement the SupportsPP interface.` Падає в
-  `config/model.py:1387` для ЧЕРНЕТКОВОЇ моделі при складанні
-  конфігурації спекуляції — сервер не піднімається. `Qwen3_5MTP`
-  (`model_executor/models/qwen3_5_mtp.py:211`) успадковує
-  `LocalArgmaxMixin, nn.Module, SupportsMultiModal` без `SupportsPP`; з
-  дев'ятнадцяти чернеткових голів у форку інтерфейс оголошують чотири.
-  Дописати предка недостатньо й неперевірено: `self.layers` будується
-  беззастережно на кожному ранзі (ні `get_pp_indices`, ні `make_layers` у
-  файлі немає), тож при двох стадіях єдиний шар голови порахувався б
-  двічі — мовчазно, без падіння.
-* MTP вішає воркери на обриві запиту (див. правило вище). ⚠️ З 03.09 це вже НЕ
-  причина тримати спекуляцію вимкненою: вона була в бою (03.09–05.09; з
-  05.09 бій без MTP, `SPEC_N=0`, режим «агентний-4»), а ризик визнано
-  прийнятним. Вада лишається невиправленою.
-  ⚠️ **Слід через `EagleModelTypes` виявився хибним, 04.09.** Умова в
-  `gpu_model_runner.py:2171` пропускає синхронізацію лише при асинхронному
-  плануванні І `mamba_cache_mode != "align"`, а Qwen3.5 підтримує ЛИШЕ
-  `align` (`qwen3_5.py:325`) і сам перемикається в нього при кеші префіксів
-  (`models/config.py:602`). Тобто вимкнути цей шлях налаштуванням не можна.
-  ✅ **Натомість з'ясовано головне: шлях існує ТІЛЬКИ при спекуляції.**
-  `num_accepted_tokens_event` створюється під умовою `if self.num_spec_tokens`
-  (`gpu_model_runner.py:970-973`), тож без MTP подія — `None`, і зависання
-  структурно неможливе. Отже режими без спекуляції (кілька потоків, відео)
-  цієї вади не мають, і городити її окремо для них не треба
-* сміття при MTP з 4 чернетками — помилка CUDA-графів (під `EAGER=1` вихід
-  правильний); практичної ваги мало, бо n=4 і так повільніший за n=2
-* періодичний `hipErrorIllegalAddress` при старті (~50%)
-* вивантаження KV у RAM (`OffloadingConnector`) не перевірено.
-  ✅ **Закрито 22.09.2026 записом:** заміряно тричі
+  model. Supported models implement the SupportsPP interface.` It fails in
+  `config/model.py:1387` for the DRAFT model when building the
+  speculation configuration - the server does not come up. `Qwen3_5MTP`
+  (`model_executor/models/qwen3_5_mtp.py:211`) inherits
+  `LocalArgmaxMixin, nn.Module, SupportsMultiModal` without `SupportsPP`; of
+  the nineteen draft heads in the fork, four declare the interface.
+  Adding the ancestor is not enough and is unverified: `self.layers` is built
+  unconditionally on every rank (neither `get_pp_indices` nor `make_layers` is in
+  the file), so with two stages the single head layer would be computed
+  twice - silently, without a crash.
+* MTP hangs workers on a request abort (see the rule above). ⚠️ Since 03.09 this is already NOT
+  a reason to keep speculation disabled: it was in production (03.09-05.09; from
+  05.09 production without MTP, `SPEC_N=0`, mode "agent-4"), and the risk was recognized
+  acceptable. The defect remains unfixed.
+  ⚠️ **The trace via `EagleModelTypes` proved false, 04.09.** The condition in
+  `gpu_model_runner.py:2171` skips synchronization only with asynchronous
+  scheduling AND `mamba_cache_mode != "align"`, while Qwen3.5 supports ONLY
+  `align` (`qwen3_5.py:325`) and switches to it itself when the prefix cache is on
+  (`models/config.py:602`). That is, this path cannot be turned off by a setting.
+  ✅ **Instead the main point was established: the path exists ONLY under speculation.**
+  `num_accepted_tokens_event` is created under the condition `if self.num_spec_tokens`
+  (`gpu_model_runner.py:970-973`), so without MTP the event is `None`, and the hang
+  is structurally impossible. Therefore the modes without speculation (several streams, video)
+  do not have this defect, and there is no need to add a separate fix for them
+* garbage with MTP with 4 drafts - a CUDA graphs error (under `EAGER=1` the output
+  is correct); of little practical weight, since n=4 is already slower than n=2
+* periodic `hipErrorIllegalAddress` at start-up (~50%)
+* KV offload to RAM (`OffloadingConnector`) not verified.
+  ✅ **Closed 22.09.2026 by a note:** measured three times
   (`docs/measurements/offload-kv.md`, `2026-09-05-offload-connector-vram-cost.md`)
-  і з 05.09 стоїть у бою (`OFFLOAD_GB=32`). Відкритою лишається вада
-  `MAXSEQ=4` + вивантаження — `offload-kv.md`
-* **гіпотеза (12.09.2026, не підтверджена): крах TP через `host_all_reduce`
-  міг спричинити `OffloadingConnector`.** О 13:27:19 обидва ранги впали —
-  `host_all_reduce: ядро здалося чекати на сусіда (тайм-аут 20 с)` →
-  `EngineDeadError` → systemd підняв службу заново, `/metrics` обнулилися.
-  Рівно в цей момент `dmesg`: `workqueue: svm_range_deferred_list_work
-  [amdgpu] hogged CPU for >10000us` — драйверна SVM/HMM-підсистема, якою
-  користується offload KV у ОЗП (32 ГіБ). Лише часовий збіг: один ранг міг
-  застрягнути на offload-операції довше тайм-ауту, і другий визнав "сусід
-  помер". Контекст/the local client тут ні до чого — `/context` показував 47%, коректно.
-  Деталі — `publish/docs/vllm-gfx1030.md`, «Не зроблено»
-* порівняння якості квантизацій KV — стенд готовий, прогін не завершено
-* решта розриву на декоді — обгортка шарів GDN: ~1650 дрібних ядер на крок
-* повернути 1900 МГц після заміни термопасти (+13%)
-* `lactd` — приспана міна: активний і `enabled`, має власний конфіг із
-  `voltage_offset` −25/−30, `max_core_clock: 2000` (проти `SCLK_MAX=1600`) і
-  `max_memory_clock: 1025` — а MCLK понад 1000 ріже генерацію на 26%. Зараз не
-  шкодить ВИПАДКОВО: у `/etc/lact/config.yaml` карти записані за адресами
-  `03/08/0f:00.0`, а насправді вони на `04:00.0` і `07:00.0`, тож демон пише
-  «could not find GPU» і не застосовує нічого. Варто адресам збігтися — і він
-  почне кожні 5 с (`apply_settings_timer`) перебивати `gpu-tune`
-* один справжній машинний збій (`mce: [Hardware Error]`) 17.08 о 15:11 —
-  єдиний за весь журнал із 03.06, у зависаннях 21.08 банки MCA чисті.
-  Розшифрувати нема чим: ні `mcelog`, ні `rasdaemon` не встановлені
+  and since 05.09 it runs in production (`OFFLOAD_GB=32`). The open defect is
+  `MAXSEQ=4` + offload - `offload-kv.md`
+* **Hypothesis (12.09.2026, not confirmed): the TP crash via `host_all_reduce`
+  could have caused `OffloadingConnector`.** At 13:27:19 both ranks fell -
+  `host_all_reduce: kernel gave up waiting on the neighbor (timeout 20 s)` ->
+  `EngineDeadError` -> systemd restarted the service, `/metrics` reset to zero.
+  At that very moment `dmesg`: `workqueue: svm_range_deferred_list_work
+  [amdgpu] hogged CPU for >10000us` - the driver's SVM/HMM subsystem, which
+  uses KV offload to RAM (32 GiB). Only a coincidence in time: one rank could
+  have got stuck on an offload operation longer than the timeout, and the other judged "the neighbor
+  died". Context/the local client has nothing to do with it - `/context` showed 47%, correctly.
+  Details - `publish/docs/vllm-gfx1030.md`, "Not done"
+* comparison of the quality of KV quantizations - the test machine is ready, the run is not finished
+* the rest of the gap in decode - the wrapper of the GDN layers: ~1650 small kernels per step
+* restore the clock to 1900 MHz after replacing the thermal paste (+13%)
+* `lactd` - a dormant mine: active and `enabled`, has its own config with
+  `voltage_offset` −25/−30, `max_core_clock: 2000` (versus `SCLK_MAX=1600`) and
+  `max_memory_clock: 1025` - while MCLK above 1000 cuts generation by 26%. Currently it does not
+  harm BY CHANCE: in `/etc/lact/config.yaml` the cards are recorded at addresses
+  `03/08/0f:00.0`, while in fact they are at `04:00.0` and `07:00.0`, so the daemon writes
+  "could not find GPU" and applies nothing. If the addresses match - it
+  will start every 5 s (`apply_settings_timer`) overriding `gpu-tune`
+* one genuine machine check failure (`mce: [Hardware Error]`) on 17.08 at 15:11 -
+  the only one in the whole log since 03.06; in the hangs of 21.08 the MCA banks are clean.
+  There is nothing to decode it with: neither `mcelog` nor `rasdaemon` is installed
 
-Докладно з причинами й замірами — `publish/docs/vllm-gfx1030.md`.
+Details with causes and measurements - `publish/docs/vllm-gfx1030.md`.
 
-## Знахідки огляду 22.09.2026, не виправлені в ньому
+## Findings of the review of 22.09.2026, not fixed by it
 
-Повний огляд коду й документації 22–23.09 (`work/plans/plan-audit-2026-09-22.md`,
-звіти — `work/reports/audit-2026-09-22/`). Сюди внесено те, що огляд знайшов,
-але свідомо не виправляв: потрібен GPU, рішення людини або окрема робота.
-Позначка в дужках — номер у звіті.
+A full review of code and documentation on 22-23.09 (`work/plans/plan-audit-2026-09-22.md`,
+reports - `work/reports/audit-2026-09-22/`). Recorded here is what the review found,
+but deliberately did not fix: a GPU, a human decision or separate work is needed.
+The mark in parentheses is the number in the report.
 
-**Ядра й рушій** (`a-kernels.md`, `b-runtime.md`):
+**Kernels and engine** (`a-kernels.md`, `b-runtime.md`):
 
-* **Дроблення W4A16 по токенах вироджується при K > 16384** (A4).
-  `rdna_hybrid_w4a16.py:546-564`: порція `min(5, 32768 // K)` на `down_proj`
-  27B без тензорного поділу (TP=1, кожна стадія PP=2) дорівнює 1, а межа
-  `VLLM_ROCM_W4A16_SPLIT_MAX=64` лишається тією самою. Пакет із M токенів іде
-  M запусками, кожен читає всю вагу шару (~44,6 МБ). Бойового TP=2 не
-  зачіпає; **могло лягти в заміри PP 20–21.09.** Перевірка — мікрозамір
-  `rdna_hybrid_w4a16_apply` на K=17408, N=5120, M=4…64 зі SPLIT_MAX=64 проти 0.
-  Виправлення — обмежувати число запусків `ceil(M / chunk_m)`, а не токенів.
-* **Тест gfx10 — копія апстрімного й шляхів форку не перевіряє** (A6).
-  `tests/kernels/quantization/test_rdna_w4a16_gfx10.py` відрізняється від
-  апстрімного лише умовами `skipif`. Дроблення, розпакування з `torch.mm`,
-  W4A8 (обидві плитки), W4A4 і зсув ніблів тестами не покрито; випадки
-  `M=6_prefill`, `M=64_prefill` ідуть уже не в Triton, як сказано в
-  докстрінгу. Вада в W4A8 на хвості N, не кратному 128, пройде всі тести.
-  Писати тестувальнику від специфікації.
-* **Несумісні поєднання експериментальних прапорців не відсікаються при
-  старті** (Б-7): `LMHEAD_INT8=1` (бойове) + `HEADDT=float32` читає звільнене
-  сховище `lm_head.weight`; `VLLM_ROCM_REPLICATE_VOCAB=2` при
-  `tie_word_embeddings` мовчки дає логіти лише половини словника;
-  `VLLM_ROCM_FP32_RESIDUAL=1` при PP передає fp32 через межу стадії в буфер
-  типу моделі. Усі типово вимкнені. Виправлення — одна перевірка при старті.
+* **Token-wise splitting of W4A16 degenerates at K > 16384** (A4).
+  `rdna_hybrid_w4a16.py:546-564`: the chunk `min(5, 32768 // K)` on `down_proj`
+  of 27B without tensor split (TP=1, each stage PP=2) equals 1, and the limit
+  `VLLM_ROCM_W4A16_SPLIT_MAX=64` remains the same. A batch of M tokens goes
+  in M launches, each reads the whole weight of the layer (~44.6 MB). Production TP=2 is not
+  affected; **could have entered the PP measurements of 20-21.09.** Check - microbenchmark
+  `rdna_hybrid_w4a16_apply` at K=17408, N=5120, M=4…64 with SPLIT_MAX=64 against 0.
+  The fix - limit the number of launches to `ceil(M / chunk_m)`, not to the number of tokens.
+* **The gfx10 test is a copy of the upstream one and does not check the fork's code paths** (A6).
+  `tests/kernels/quantization/test_rdna_w4a16_gfx10.py` differs from
+  the upstream one only in `skipif` conditions. Splitting, unpacking with `torch.mm`,
+  W4A8 (both tiles), W4A4 and nibble shift are not covered by tests; the cases
+  `M=6_prefill`, `M=64_prefill` already do not go to Triton, as stated in
+  the docstring. The defect in W4A8 at the tail of N, not a multiple of 128, will pass all tests.
+  To be written by the tester from the specification.
+* **Incompatible combinations of experimental flags are not cut off at
+  start-up** (B-7): `LMHEAD_INT8=1` (production) + `HEADDT=float32` reads the freed
+  storage `lm_head.weight`; `VLLM_ROCM_REPLICATE_VOCAB=2` with
+  `tie_word_embeddings` silently yields logits of only half of the vocabulary;
+  `VLLM_ROCM_FP32_RESIDUAL=1` under PP passes fp32 across the stage boundary into a buffer
+  of the model's dtype. All are disabled by default. The fix - one check at start-up.
 
-**Служба й стенди** (`c-ops.md`):
+**Service and test machines** (`c-ops.md`):
 
-* **Підлога `min_p` у службі не діє** (В1). Юніт ставить `MINPFLOOR=0.05`
-  «для запитів повз маршрутизатор», але переклад у `VLLM_ROCM_MIN_P_FLOOR`
-  робить лише `run-int4-mtp.sh:547` у гілці запуску з термінала; ланцюжок
-  служби (`vllm-service.sh` → `vllm-start-retry.sh` → `run-vllm-qwen.sh`)
-  його не робить. Прямі клієнти на 8100 генерують без підлоги. ⚠️ Не
-  виправлено навмисно: дописати переклад у `run-vllm-qwen.sh` — означає
-  ввімкнути підлогу в усіх стендах людини, а з MTP `min_p` заборонено
-  (`mtp-notes.md`). Рішення — разом із R22. Перевірка після підйому:
+* **The `min_p` floor does not work in the service** (review item 1). The unit sets `MINPFLOOR=0.05`
+  "for requests bypassing the router", but the translation into `VLLM_ROCM_MIN_P_FLOOR`
+  is done only by `run-int4-mtp.sh:547` in the branch of launch from a terminal; the chain
+  of the service (`vllm-service.sh` -> `vllm-start-retry.sh` -> `run-vllm-qwen.sh`)
+  does not do it. Direct clients on 8100 generate without the floor. ⚠️ Not
+  fixed deliberately: adding the translation to `run-vllm-qwen.sh` means
+  enabling the floor on all of the human's test machines, and with MTP `min_p` is forbidden
+  (`mtp-notes.md`). The decision - together with R22. Check after start-up:
   `tr '\0' '\n' < /proc/<pid>/environ | grep MIN_P`.
-  ✅ **Закрито 23.09:** переклад додано в `run-vllm-qwen.sh` з типовим 0 —
-  стенди MINPFLOOR не задають, тож не змінюються; при спекуляції підлога
-  не діє сама (`sampling_params.py`), тож з MTP конфлікту немає. Живе
-  середовище — див. `work/plans/plan-decisions-2026-09-23.md`.
-* **Типові значення режимів розходяться з бойовим юнітом** (В2).
-  `mode-threads.sh` ставить `UTIL=0.95` і не передає `MM`, `OFFLOAD_GB`, тож
-  вимикає зір і вивантаження KV; `mode-agent4.sh` типово теж 0,95. Бойовий
-  режим — `mode-agent4.sh` з `UTIL=0.97` (project notes виправлено 22.09), але
-  самі типові значення не змінено: це режими, якими людина зараз
-  перемикає досліди.
-  ✅ **Частково закрито 23.09:** `mode-agent4.sh` типово ставить 0.97.
-  `mode-threads.sh` лишено як є — project notes прямо попереджає, що він
-  вимикає зір і вивантаження.
-* **Знімок черги не захищає від правки скриптів, що виконуються** (В12).
-  `tests/tools/cherha.sh` знімає лише рядок команди; `kv-stage.sh`,
-  `vllm-start-retry.sh`, `run-vllm-qwen.sh` виконуються з живих файлів, а
-  `vllm-service.sh` bash дочитує весь час життя служби через симлінк у
-  робочу теку. Правка на місці зсуває байти — так упали дев'ять замірів
-  15.09. Обхід зараз — лише атомарна заміна файлів (правило плану огляду).
-  Виправлення — копіювати скрипт стадії в теку прогону; службі дати окремо
-  встановлену копію.
-* **`publish/scripts/` відстали від `configs/`** (В17; робота R21). Там
-  `"block_size":784` для вивантаження KV (з ним рушій падав на старті),
-  типовий KV int8, немає `mode-agent4.sh`, `up.sh`, `qwen-agent.sh`.
-  Синхронізувати перед публікацією або генерувати
-  копією з перевіркою.
-* **Дрібне** (Д4–Д7, Д11):
-  - `kv-stage.sh:24` — `systemctl reset-failed` без sudo завжди
-    провалюється, `|| true` це ковтає;
-  - `mode-*.sh` передають `VLLM_ROCM_INT4_W4A8`, `…_INT4_PV_INT8`,
-    `…_INT4_EDGE_MASK`, `…_INT8_PV_INT8`, `…_QK_INT8`, яких шаблон юніта не
-    пише — зараз збігаються з типовими, але перевизначення мовчки не подіє;
-  - `run-int4-mtp.sh:348` — типово `EMBEDUVA=0` проти бойового 1: прямий
-    `--install` без режиму мовчки вимкне UVA;
-  - `pcie-probe.py:97-108` — межа через SIGALRM не спрацює при зависанні в
-    нативному виклику HIP; потрібна зовнішня `timeout`;
-  - `openwebui/shvydkist.py` без `usage` рахує фрагменти потоку як токени —
-    та сама пастка, що й у `bench.py`; показник інтерфейсу, не замір.
-  - ✅ Закрито 22.09 (О1, коміт b1b2e67): `up.sh:33` з мертвим
-    `systemctl --user` (Д4) — рядок зник разом із запасним запуском;
-    `gpu-health.sh` ховав причину невдалої проби (Д9) — тепер друкує
-    останні рядки stderr.
+  ✅ **Closed 23.09:** the translation was added to `run-vllm-qwen.sh` with default 0 -
+  the test machines do not set MINPFLOOR, so they are not changed; under speculation the floor
+  does not act by itself (`sampling_params.py`), so with MTP there is no conflict. The live
+  environment - see `work/plans/plan-decisions-2026-09-23.md`.
+* **Default values of the modes diverge from the production unit** (review item 2).
+  `mode-threads.sh` sets `UTIL=0.95` and does not pass `MM`, `OFFLOAD_GB`, so
+  it disables vision and KV offload; `mode-agent4.sh` by default is also 0.95. The production
+  mode - `mode-agent4.sh` with `UTIL=0.97` (project notes fixed 22.09), but
+  the default values themselves were not changed: these are the modes that the human is now
+  switches between experiments.
+  ✅ **Partially closed 23.09:** `mode-agent4.sh` sets 0.97 by default.
+  `mode-threads.sh` is left as is - project notes explicitly warn that it
+  disables vision and offload.
+* **The queue snapshot does not protect against editing scripts that are running** (V12).
+  `tests/tools/cherha.sh` captures only the command line; `kv-stage.sh`,
+  `vllm-start-retry.sh`, `run-vllm-qwen.sh` run from live files, and
+  `vllm-service.sh`: bash reads it on the fly for the whole life of the service via a symlink into
+  the working directory. An in-place edit shifts bytes - this is how nine measurements failed
+  on 15.09. The workaround for now is only atomic replacement of files (a rule of the audit plan).
+  The fix - copy the stage script into the run directory; give the service a separately
+  installed copy.
+* **`publish/scripts/` lag behind `configs/`** (V17; work R21). There
+  `"block_size":784` for KV offload (with it the engine crashed at start-up),
+  default KV int8, no `mode-agent4.sh`, `up.sh`, `qwen-agent.sh`.
+  Synchronize before publication or generate
+  by copying with a check.
+* **Minor** (D4-D7, D11):
+  - `kv-stage.sh:24` - `systemctl reset-failed` without sudo always
+    fails, `|| true` swallows it;
+  - `mode-*.sh` pass `VLLM_ROCM_INT4_W4A8`, `…_INT4_PV_INT8`,
+    `…_INT4_EDGE_MASK`, `…_INT8_PV_INT8`, `…_QK_INT8`, which the unit template does not
+    write - now they coincide with the defaults, but an override will silently have no effect;
+  - `run-int4-mtp.sh:348` - default `EMBEDUVA=0` against the production 1: a direct
+    `--install` without a mode will silently disable UVA;
+  - `pcie-probe.py:97-108` - the limit via SIGALRM will not fire on a hang in
+    a native HIP call; an external `timeout` is needed;
+  - `openwebui/shvydkist.py` without `usage` counts stream fragments as tokens -
+    the same trap as in `bench.py`; an interface metric, not a measurement.
+  - ✅ Closed 22.09 (O1, commit b1b2e67): `up.sh:33` with the dead
+    `systemctl --user` (D4) - the line disappeared together with the fallback launch;
+    `gpu-health.sh` hid the cause of the failed probe (D9) - now it prints
+    the last lines of stderr.
 
-## Шаблон юніта виконував текст коментаря (виправлено 23.09.2026)
+## The unit template executed comment text (fixed 23.09.2026)
 
-`configs/run-int4-mtp.sh --install` пише юніт через heredoc без лапок, тож
-зворотні лапки в коментарях усередині нього bash ВИКОНУВАВ. 23.09 при
-встановленні бойового юніта так виконалися назви `mode-threads.sh`,
-`mode-mtp.sh`, `--install` і `thinking_budget_state.py:_daty_pilhu`
-(«команда не найдена», коментар у юніті вийшов покаліченим). Нічого не
-запустилося лише тому, що жодного з цих імен немає в PATH. Виправлено:
-зворотні лапки замінено на «», у блоці лишено попередження; перевірка —
-у heredoc немає ні зворотних лапок, ні підстановки команди.
+`configs/run-int4-mtp.sh --install` writes the unit through an unquoted heredoc, so
+backticks in the comments inside it were EXECUTED by bash. On 23.09 when
+installing the production unit, this is how the names `mode-threads.sh`,
+`mode-mtp.sh`, `--install` and `thinking_budget_state.py:_daty_pilhu`
+("command not found", the comment in the unit came out mangled). Nothing
+was launched only because none of these names exists in PATH. Fixed:
+the backticks were replaced with empty quotes, a warning was left in the block; the check -
+in the heredoc there are neither backticks nor command substitution.
 
-## Третя карта за портом чипсета: RCCL не запускає на ній жодного колективу (23.09.2026, обійдено у форку)
+## The third card behind a chipset port: RCCL launches no collective on it (23.09.2026, bypassed in the fork)
 
-Карта `0b:00.0` на райзері в порту чипсета `00:1c.1` (PCIe 2.0 x1). Порт не
-має атомарних операцій PCIe (`lspci -vv`: `AtomicOpsCap: 32bit- 64bit-`;
-у кореневих портів процесора `32bit+ 64bit+`), драйвер пише
+The card `0b:00.0` on a riser in the chipset port `00:1c.1` (PCIe 2.0 x1). The port does not
+have PCIe atomic operations (`lspci -vv`: `AtomicOpsCap: 32bit- 64bit-`;
+on the CPU's root ports `32bit+ 64bit+`), the driver writes
 `amdgpu 0000:0b:00.0: PCIE atomic ops is not supported`.
 
-Симптом: vLLM PP=3 падає на старті в `PyNcclCommunicator` (прогрівний
-all-reduce групи PP): `NCCL error: unhandled cuda error`. Мінімальний
-відтворювач (`torch.distributed` all-reduce, без vLLM): пара карт `0,1`
-працює; будь-яка пара з карткою `2` — `[FATAL ERROR]: HIP failure: 'the
-operation cannot be performed in the present state'` на першому запуску ядра,
-після повної ініціалізації комунікатора. Транспорт не впливає (SHM direct,
-SHM через копіювання, сокети — однаково). Одна карта сама працює (RCCL при
-одному учаснику ядер не запускає); звичайні ядра torch, закріплена пам'ять і
-атомарні операції в пам'яті карти на ній працюють.
+Symptom: vLLM PP=3 fails at start-up in `PyNcclCommunicator` (warm-up
+all-reduce of the PP group): `NCCL error: unhandled cuda error`. Minimal
+reproducer (`torch.distributed` all-reduce, without vLLM): a pair of cards `0,1`
+works; any pair with card `2` - `[FATAL ERROR]: HIP failure: 'the
+operation cannot be performed in the present state'` at the first kernel launch,
+after full communicator initialization. The transport does not matter (SHM direct,
+SHM via copying, sockets - the same). One card works by itself (RCCL with
+a single participant does not launch kernels); ordinary torch kernels, pinned memory and
+atomic operations in the card's memory work on it.
 
-Причина (апстрім: ROCm/ROCm#6074, #6520, rocm-systems PR #11277): ядра RCCL
-2.27–2.30 оголошують прихований буфер hostcall, а ROCr відмовляє в запуску
-такого ядра на карті без атомарних операцій PCIe (`hipErrorIllegalState`).
-На машині є лише RCCL 2.27.7 (torch і ROCm 7.2.4); змінними середовища це
-не обходиться.
+Cause (upstream: ROCm/ROCm#6074, #6520, rocm-systems PR #11277): RCCL kernels
+2.27-2.30 declare a hidden hostcall buffer, and ROCr refuses to launch
+such a kernel on a card without PCIe atomic operations (`hipErrorIllegalState`).
+The machine has only RCCL 2.27.7 (torch and ROCm 7.2.4); environment variables
+do not get around this.
 
-Шляхи: карта в кореневому порту процесора (атомарні операції є); або передача
-між стадіями PP через ОЗП і gloo замість RCCL — у `parallel_state.py`
-тензори процесорної пам'яті вже йдуть через `cpu_group`.
+Ways out: a card on a CPU root port (atomic operations are present); or transfer
+between PP stages via RAM and gloo instead of RCCL - in `parallel_state.py`
+CPU-memory tensors already go through `cpu_group`.
 
-**Обхід у форку (23.09.2026): `VLLM_PP_HOST_TRANSFER=1`.** Група PP
-будується без комунікатора карти, тензори стадій ідуть через ОЗП і gloo
-(`GroupCoordinator.tensors_via_host`). PP=3 на трьох картах з ним працює —
-заміри в `docs/measurements/2026-09-23-pp3-three-cards.md`, перевірка —
-`tests/tools/repro/pp-host-transfer.py` (обидві гілки прийому і відмова).
-Обмеження: лише `--no-async-scheduling`, виконавець V1, без Ray — інакше
-ініціалізація падає з `ValueError`, бо ті шляхи шлють через RCCL повз
-прапорець. Копії синхронні: обмін стадій стоїть на процесорі.
+**Workaround in the fork (23.09.2026): `VLLM_PP_HOST_TRANSFER=1`.** The PP group
+is built without the card's communicator, stage tensors go through RAM and gloo
+(`GroupCoordinator.tensors_via_host`). PP=3 on three cards with it works -
+measurements in `docs/measurements/2026-09-23-pp3-three-cards.md`, check -
+`tests/tools/repro/pp-host-transfer.py` (both receive branches and the refusal).
+Limits: only `--no-async-scheduling`, the V1 executor, without Ray - otherwise
+initialization fails with `ValueError`, because those paths send through RCCL bypassing
+the flag. The copies are synchronous: the stage exchange is on the CPU.
 
-**PP=3 при `UTIL=0.97` падає на чотирьох одночасних префілах.** Стадія 3
-(`0b`) дістала `torch.OutOfMemoryError` у `w4a8_apply` (474 МіБ, вільно 0,
-2,97 ГіБ зарезервовано PyTorch, але розірвано). Пам'ять карти росте з
-кількістю потоків понад профільований пік: пік на `0b` 16,20 ГБ при одному
-потоці, 16,77 при двох, 17,14 (уся карта) при чотирьох. Профілювання міряє
-один пакет, а конвеєр тримає кілька в польоті. Робоче значення для чотирьох
-потоків — `UTIL=0.93` (284 блоки замість 323).
+**PP=3 at `UTIL=0.97` fails on four simultaneous prefills.** Stage 3
+(`0b`) got `torch.OutOfMemoryError` in `w4a8_apply` (474 MiB, free 0,
+2.97 GiB reserved by PyTorch but fragmented). The card's memory grows with
+the number of streams above the profiled peak: the peak on `0b` 16.20 GB at one
+stream, 16.77 at two, 17.14 (the whole card) at four. Profiling measures
+one batch, while the pipeline keeps several in flight. The working value for four
+streams - `UTIL=0.93` (284 blocks instead of 323).
 
-⚠️ Побічно: при збої ініціалізації виконавець vLLM сам шле робочим процесам
-SIGKILL (`multiproc_executor.py`: «sending SIGKILL count=2»). Цього разу — до
-завантаження ваг, драйвер лишився справним (`gpu-health.sh` → 0), але
-правило «не вбивати vLLM через SIGKILL» цей шлях обходить.
+⚠️ Incidentally: on an initialization failure the vLLM executor itself sends the worker processes
+SIGKILL (`multiproc_executor.py`: "sending SIGKILL count=2"). This time - before
+the weights were loaded, the driver remained healthy (`gpu-health.sh` -> 0), but
+the rule "do not kill vLLM via SIGKILL" this path bypasses.
 
 *(Section removed: the author's local client setup, not related to the engine.)*
 
-## AWQ-складання 9B не містило голови MTP (виправлено 19.09.2026)
+## The 9B AWQ build did not contain the MTP head (fixed 19.09.2026)
 
-`~/models/Qwen3.5-9B-AWQ/` мала лише `model.safetensors`: конвеєр
-квантизації відкинув ваги `mtp.*`, хоча `config.json` оголошує
-`mtp_num_hidden_layers = 1`. Через це спекулятивне декодування на 9B було
-неможливе, і всі заміри MTP робилися лише на 27B, у якої
-`model-mtp.safetensors` був із самого початку.
+`~/models/Qwen3.5-9B-AWQ/` had only `model.safetensors`: the pipeline
+of quantization discarded the `mtp.*` weights, although `config.json` declares
+`mtp_num_hidden_layers = 1`. Because of this, speculative decoding on 9B was
+impossible, and all MTP measurements were made only on 27B, which had
+`model-mtp.safetensors` from the start.
 
-**Виправлено:** 15 тензорів `mtp.*` витягнуто з `Qwen/Qwen3.5-9B`
-діапазонними запитами HTTP — `tools/fetch-mtp-head.py`. Формат safetensors
-тримає зсуви кожного тензора в заголовку, тож замість 19,3 ГБ репозиторію
-завантажено 464 МіБ. Тензори лежали в трьох шардах із чотирьох.
+**Fixed:** 15 `mtp.*` tensors extracted from `Qwen/Qwen3.5-9B`
+by HTTP range requests - `tools/fetch-mtp-head.py`. The safetensors format
+keeps the offsets of each tensor in the header, so instead of 19.3 GB of the repository
+464 MiB were downloaded. The tensors lay in three of the four shards.
 
-**Перевірено перед установленням:**
-- усі 15 назв і форм збігаються зі складом `model-mtp.safetensors` у 27B;
-- розміри даних відповідають формам, усі значення скінченні, норми в
-  районі одиниці, лінійні ваги центровані на нулі;
-- **походження ваг**: `lm_head.weight` місцевого AWQ побайтово збігається
-  з `Qwen/Qwen3.5-9B` (той самий md5 на першому мегабайті), тобто голова
-  взята саме з тієї моделі, з якої квантизували. Без цієї перевірки
-  невідповідна голова давала б нульове влучання чернеток і сповільнення
-  замість прискорення — мовчки.
+**Checked before installation:**
+- all 15 names and shapes match the contents of `model-mtp.safetensors` in 27B;
+- data sizes match the shapes, all values are finite, norms around
+  one, linear weights are centered on zero;
+- **origin of the weights**: the `lm_head.weight` of the local AWQ matches byte for byte
+  `Qwen/Qwen3.5-9B` (the same md5 on the first megabyte), that is, the head
+  was taken from exactly the model that was quantized. Without this check
+  a mismatched head would give zero draft hits and a slowdown
+  instead of a speed-up - silently.
 
-**Голова сама по собі не піднялася — потрібна ще правка `config.json`.**
-Перший же запуск із `SPEC_N=2` упав:
+**The head alone did not start - one more fix of `config.json` is needed.**
+The very first launch with `SPEC_N=2` failed:
 
 ```
 ValueError: There is no module or parameter named 'fc.weight' in
@@ -581,249 +581,249 @@ Qwen3_5MultiTokenPredictor. The available parameters belonging to fc
 'fc.weight_shape', 'fc.weight_scale'}
 ```
 
-Причина: `quantization_config.config_groups.group_0.targets` у 9B — це
-`["Linear"]`, тобто **всі** лінійні шари, а `ignore` містив лише
-`lm_head`. Завантажувач compressed-tensors тому створив квантований
-`mtp.fc`, тоді як витягнуті ваги лежать у BF16 (у 27B вони теж BF16 — з
-самого початку).
+Cause: `quantization_config.config_groups.group_0.targets` in 9B is
+`["Linear"]`, that is, **all** linear layers, while `ignore` contained only
+`lm_head`. The compressed-tensors loader therefore created a quantized
+`mtp.fc`, whereas the extracted weights are in BF16 (in 27B they are also BF16 - from
+the very beginning).
 
-**Виправлено:** до `ignore` додано вісім модулів — рівно ті, що стоять в
-`ignore` робочої 27B:
+**Fixed:** eight modules were added to `ignore` - exactly those that stand in
+`ignore` of the working 27B:
 
 ```
 mtp.fc, mtp.layers.0.mlp.{down,gate,up}_proj,
 mtp.layers.0.self_attn.{k,o,q,v}_proj
 ```
 
-Копія до правки — `config.json.do-mtp.bak`. Ціна: голова важить 464 МіБ
-замість ≈130 МіБ у 4 бітах, зате ваги точні.
+The copy before the edit - `config.json.do-mtp.bak`. Cost: the head weighs 464 MiB
+instead of ≈130 MiB at 4 bits, but the weights are exact.
 
-**І ще одна правка — у самому рушії.** Після виправлення квантизації
-сервер падав уже інакше, під час профілювального прогону:
+**One more fix - in the engine itself.** After the quantization fix
+the server failed differently, during the profiling run:
 
 ```
 RuntimeError: rotary_embedding, pos_encoding_kernels.hip:141,
 query, key and positions must have the same batch_size and seq_len
 ```
 
-Ланцюг причин:
+The chain of causes:
 
-1. `model_executor/models/config.py` знімає `mrope_section` і
-   `mrope_interleaved` з текстової конфігурації `Qwen3_5ForCausalLM` —
-   текстова модель має одновимірні позиції. Знімання торкається лише
-   **основної** моделі.
-2. `config/speculative.py:897` будує конфігурацію чернетки **окремим**
-   об'єктом `ModelConfig` із того самого каталогу, і робить це ДО
-   перевірки конфігурацій (`config/vllm.py:1044`). У неї `mrope_section`
-   лишається.
-3. `v1/spec_decode/llm_base_proposer.py:226` читає
-   `draft_model_config.uses_mrope` — істина — і `:433` подає
-   `mrope_positions[:, :n]`, тобто форму (3, n_tokens).
-4. Шар уваги голови MTP при цьому будує звичайну `RotaryEmbedding`
-   (`model_executor/models/qwen3_next.py:283`), і HIP-ядро відкидає
-   двовимірні позиції.
+1. `model_executor/models/config.py` removes `mrope_section` and
+   `mrope_interleaved` from the text configuration of `Qwen3_5ForCausalLM` -
+   the text model has one-dimensional positions. The removal affects only
+   the **main** model.
+2. `config/speculative.py:897` builds the draft configuration as a **separate**
+   `ModelConfig` object from the same directory, and does so BEFORE
+   the configuration check (`config/vllm.py:1044`). In it `mrope_section`
+   remains.
+3. `v1/spec_decode/llm_base_proposer.py:226` reads
+   `draft_model_config.uses_mrope` - true - and `:433` passes
+   `mrope_positions[:, :n]`, that is, the shape (3, n_tokens).
+4. The attention layer of the MTP head at this point builds an ordinary `RotaryEmbedding`
+   (`model_executor/models/qwen3_next.py:283`), and the HIP kernel rejects
+   two-dimensional positions.
 
-27B цього не бачить: для `Qwen3_5ForConditionalGeneration` знімання не
-виконується взагалі, тож обидві конфігурації лишаються mrope-сумісними.
+27B does not see this: for `Qwen3_5ForConditionalGeneration` the removal does not
+run at all, so both configurations remain mrope-compatible.
 
-**Виправлено** у `model_executor/models/config.py`: знімання проходить і
-по конфігурації чернетки, коли вона є. Перевірено пробою на 4000 токенах
-— сервер піднявся, 174 блоки, декод 75,7 ток/с.
+**Fixed** in `model_executor/models/config.py`: the removal also goes
+through the draft configuration, when there is one. Checked with a probe on 4000 tokens -
+the server started, 174 blocks, decode 75.7 tokens/s.
 
-Вмикається як і на 27B: `SPEC_N=2`.
+Enabled the same way as on 27B: `SPEC_N=2`.
 
 
-## Закриття плану декоду 27.09.2026
+## Closing the decode plan of 27.09.2026
 
-[Підсумковий звіт](2026-09-27-decode-scaling-results.md) не закриває
-невиконані цілі швидкості: PP3 на3/4 нижче27/30, HIP TP2 на1 дає
-+21,533% замість+25%, повна CPU-модель до5,94% похибки. Типово Triton.
-Ц10 теж не досягнуто; перебір параметрів на фактичних qkv7168/gate_up17408
-не дав виграшу, тому зміни skinny немає. Зростання часу старого qkv4096
-не слід переносити на gated qkv7168. Повні короткі заміри PP тепер є:
-[матриця](2026-09-27-pp-final-matrix.md). Це закриває відсутність даних,
-але не дефекти масштабування. PPL-OOM і раніше спостережений SDMA-збій
-також не закриті лише тому, що наступні прогони пройшли.
+[Final report](2026-09-27-decode-scaling-results.md) does not close
+the unmet speed targets: PP3 at 3/4 below 27/30, HIP TP2 on 1 gives
++21.533% instead of +25%, the full CPU model has an error of up to 5.94%. Default Triton.
+Ts10 is also not reached; a parameter sweep on the actual qkv7168/gate_up17408
+gave no gain, so there is no change to skinny. The growth of the time of the old qkv4096
+should not be transferred to gated qkv7168. Full short PP measurements now exist:
+[matrix](2026-09-27-pp-final-matrix.md). This closes the absence of data,
+but not the scaling defects. The PPL-OOM and the previously observed SDMA failure
+are also not closed merely because the subsequent runs passed.
 
-## HIP-декод int4: при G = 1 частина сегментів лишається NaN (01.10.2026, відкрито)
+## HIP int4 decode: at G = 1 part of the segments remains NaN (01.10.2026, open)
 
-Приймальний стенд `tests/tools/e3c-decode-head512-window-accept.py` (тестувальник, від специфікації):
-`h256 G=1 kv=2 без вікна L=2049 qlen=1 blk=2048 seg=16` — `segm_output` не записано для ≈2/3 пар
-(голова, сегмент), усі 256 вимірів NaN; `segm_max`/`segm_expsum` записані; `rel_err=inf`. Відтворюється на
-L = 17, 33, 2049, 8192 і kv = 1, 2, 4. G = 2…8 проходять. Попередні стенди e3/e3b перевіряли лише G = 4 і 6.
-Бойова 27B має G = 6 (вада не діє), але `_hip_supports` оголошує G = 1…8. Виправлення — у роботі
-(гілка `gemma-attn-512`).
+The acceptance test script `tests/tools/e3c-decode-head512-window-accept.py` (tester, from the specification):
+`h256 G=1 kv=2 without window L=2049 qlen=1 blk=2048 seg=16` - `segm_output` not written for ≈2/3 of the pairs
+(head, segment), all 256 dimensions NaN; `segm_max`/`segm_expsum` written; `rel_err=inf`. Reproduced on
+L = 17, 33, 2049, 8192 and kv = 1, 2, 4. G = 2…8 pass. The previous test machines e3/e3b checked only G = 4 and 6.
+The production 27B has G = 6 (the defect does not act), but `_hip_supports` declares G = 1…8. The fix - in progress
+(branch `gemma-attn-512`).
 
-## HIP-декод int4 для Gemma 4 (гілка gemma-attn-512, 81e2cb2335): illegal memory access на живому сервері (01.10.2026, відкрито)
+## HIP int4 decode for Gemma 4 (branch gemma-attn-512, 81e2cb2335): illegal memory access on a live server (01.10.2026, open)
 
-Мікростенди e3/e3b/e3c зелені (138/138), але сервер Gemma 4 з `VLLM_ROCM_INT4_DECODE_KERNEL=new` падає
-на першому запиті (`hipErrorIllegalAddress`, `logs/gemma4-h512-hip1.server.log`); з `=triton` те саме
-дерево працює. Рецензент: буфер сегментів білдер виділяє під максимальний head моделі (512), а
-`reduce_segments` для head 256 індексує його за 256-вимірною розкладкою, тоді як HIP-ядро пише за
-справжніми кроками тензора. Стенди виділяли буфери точно під head і розбіжності не бачили. У роботі.
+The microbenchmark test machines e3/e3b/e3c are green (138/138), but the Gemma 4 server with `VLLM_ROCM_INT4_DECODE_KERNEL=new` fails
+on the first request (`hipErrorIllegalAddress`, `logs/gemma4-h512-hip1.server.log`); with `=triton` the same
+tree works. Reviewer: the segment buffer the builder allocates for the model's maximum head (512), and
+`reduce_segments` for head 256 indexes it by the 256-dimensional layout, while the HIP kernel writes by
+the tensor's actual strides. The test machines allocated buffers exactly for the head and did not see the discrepancy. In progress.
 
-## Нове git worktree форку без скомпільованих .so (01.10.2026, усунено для src/vllm-gemma-attn)
+## A new git worktree of the fork without compiled .so (01.10.2026, resolved for src/vllm-gemma-attn)
 
-Без `vllm/_C.abi3.so` і решти сервер піднімається, а перший запит дає illegal memory access.
-`tests/tools/gemma4-tp2.sh` з 01.10 перевіряє `_C.abi3.so` у `TREE`.
+Without `vllm/_C.abi3.so` and the rest the server starts, and the first request gives illegal memory access.
+`tests/tools/gemma4-tp2.sh` since 01.10 checks `_C.abi3.so` in `TREE`.
 
-## Ядро MoE RDNA2 недетерміноване: атомарне складання в fp16 (01.10.2026, у роботі)
+## The MoE RDNA2 kernel is nondeterministic: atomic accumulation in fp16 (01.10.2026, in progress)
 
-`moe_q_gemm_rdna2.hip`: часткові суми split-K (`blockIdx.z`, шматки по 256 вздовж K) і — на down GEMM з
-`output_topk` — внески 8 експертів складаються в fp16-буфері виходу атомарним CAS (`atomic_add_pk4_f16`).
-Порядок випадковий, кожне додавання округлює в fp16. Заміряно на Gemma 4 26B-A4B (TP=2, fp16-KV,
-`tests/tools/topk-dump.py`, 24 232 позиції; `logs/gemma-determinism-compare.txt`):
+`moe_q_gemm_rdna2.hip`: partial sums of split-K (`blockIdx.z`, chunks of 256 along K) and - on down GEMM with
+`output_topk` - the contributions of 8 experts are summed in the fp16 output buffer by atomic CAS (`atomic_add_pk4_f16`).
+The order is random, each addition rounds in fp16. Measured on Gemma 4 26B-A4B (TP=2, fp16-KV,
+`tests/tools/topk-dump.py`, 24 232 positions; `logs/gemma-determinism-compare.txt`):
 
-| порівняння | KL | збіг top-1 |
+| comparison | KL | top-1 match |
 |---|---:|---:|
-| MoE RDNA2: той самий запит двічі на тому самому сервері | 0,041 | 93,1 % |
-| MoE Triton: те саме; і між двома перезапусками | 0,000 | 100 % (побітово) |
-| MoE RDNA2 проти Triton | 0,044 | 93,2 % |
+| MoE RDNA2: the same request twice on the same server | 0.041 | 93.1% |
+| MoE Triton: the same; and between two restarts | 0.000 | 100% (bitwise) |
+| MoE RDNA2 against Triton | 0.044 | 93.2% |
 
-Наслідки: (1) парна перплексія «RDNA2 = Triton» (М1, 3.5) правдива в середньому, але по токенах ядро
-відхиляється; (2) усі KL кеша KV, зняті з MoE RDNA2 (0,144 / 0,306), мають підлогу ≈ 0,04 від ядра MoE;
-(3) жадібні звірки на MoE RDNA2 розходяться між повторами. Стосується й Qwen3.5-35B-A3B (те саме ядро).
-Виправлення — гілка `moe-rdna2-det` (1b6372a2c2: fp32 часткові суми й зведення у фіксованому порядку,
-перемикач `VLLM_ROCM_MOE_RDNA2_DETERMINISTIC`, типово 1). Наскрізно (09:24): повтор у тому самому
-сервері — KL 0, top-1 100 %; перплексія проти Triton +0,21 % ± 0,33 % (7 з 12).
+Implications: (1) the paired perplexity "RDNA2 = Triton" (M1, 3.5) is true on average, but per token the kernel
+deviates; (2) all KL values of the KV cache taken from MoE RDNA2 (0.144 / 0.306) have a floor of ≈ 0.04 from the MoE kernel;
+(3) greedy comparisons on MoE RDNA2 diverge between repeats. This also concerns Qwen3.5-35B-A3B (the same kernel).
+The fix - branch `moe-rdna2-det` (1b6372a2c2: fp32 partial sums and reduction in a fixed order,
+switch `VLLM_ROCM_MOE_RDNA2_DETERMINISTIC`, default 1). End-to-end (09:24): a repeat on the same
+server - KL 0, top-1 100%; perplexity against Triton +0.21% ± 0.33% (7 of 12).
 
-**Уточнення 09:40: точність ядра не постраждала.** Відстань RDNA2 → Triton лишилася 0,042 і після
-виправлення, а заміна точної fp16-уваги Triton на FLEX_ATTENTION (за однакового MoE Triton) дає ту
-саму відстань — KL 0,045, top-1 93,1 %. Отже, ≈ 0,04 — **хаотична підлога** мірила на сирому тексті
-Gemma: будь-яка числово коректна зміна округлень дає стільки. Недетермінізм старого ядра був вадою
-відтворюваності, а не точності; висновки «RDNA2 = Triton за якістю» лишаються в силі.
+**Clarification 09:40: the accuracy of the kernel did not suffer.** The distance RDNA2 -> Triton remained 0.042 after
+the fix, and replacing the exact fp16 attention of Triton with FLEX_ATTENTION (with the same MoE Triton) gives the
+same distance - KL 0.045, top-1 93.1%. Thus, ≈ 0.04 - **a chaotic floor** of the measure on raw text
+Gemma: any numerically correct change of rounding gives that much. The nondeterminism of the old kernel was a defect
+of reproducibility, not of accuracy; the conclusions "RDNA2 = Triton in quality" remain in force.
 
-**Стенд тестувальника** `tests/tools/moe-rdna2-determinism.py` (від специфікації: 20 повторів побітово,
-похибка проти fp32 ≤ 1,25 × похибки Triton; M = 1…2048, форми qwen35 і gemma4, карта 2):
-`src/vllm-moe` (старе ядро) — 0 з 8 на кожній формі (усі повтори різні; макс. абсолютна похибка 6,0e-2
-проти 2,5e-2 у Triton — у окремих елементах старе ядро грубше за Triton); `src/vllm-moe-det`
-b99f77d01f — 8 з 8 на обох формах. Звіт — `work/reports/2026-10-01-moe-rdna2-determinism.md`.
+**Tester's test machine** `tests/tools/moe-rdna2-determinism.py` (from the specification: 20 repeats bitwise,
+error against fp32 ≤ 1.25 × the Triton error; M = 1…2048, shapes qwen35 and gemma4, card 2):
+`src/vllm-moe` (old kernel) - 0 of 8 on each shape (all repeats differ; max. absolute error 6.0e-2
+against 2.5e-2 in Triton - in individual elements the old kernel is coarser than Triton); `src/vllm-moe-det`
+b99f77d01f - 8 of 8 on both shapes. Report - `work/reports/2026-10-01-moe-rdna2-determinism.md`.
 
-**Швидкість наскрізно, Gemma 4** (01.10 10:13–11:05, `tests/tools/queue-moe-det-speed.sh` + повтори,
-дерево `src/vllm-moe-det` b99f77d01f, графи CUDA, KV fp16, той самий сервер-стенд; перемикач 0 — старий
-атомарний шлях, 1 — детермінований; декод — власний одного потоку, ток/с):
+**Speed end-to-end, Gemma 4** (01.10 10:13-11:05, `tests/tools/queue-moe-det-speed.sh` + repeats,
+tree `src/vllm-moe-det` b99f77d01f, CUDA graphs, KV fp16, the same server test machine; switch 0 - the old
+atomic path, 1 - deterministic; decode - single-stream, tokens/s):
 
-| прогін | 300×1 | 300×4 (на потік) | 23 тис.×1 декод | 23 тис. TTFT |
+| run | 300×1 | 300×4 (per stream) | 23 thousand×1 decode | 23 thousand TTFT |
 |---|---:|---:|---:|---:|
-| det=0 (a) | 55,43 | 39,81 | 45,68 | 26,75 с |
-| det=0 (c) | 55,16 | 37,42 | 45,61 | 26,74 с |
-| det=1 (r) | 55,44 | 40,07 | 46,05 | 26,81 с |
-| det=1 (c) | 55,48 | 39,19 | 46,02 | 26,84 с |
+| det=0 (a) | 55.43 | 39.81 | 45.68 | 26.75 s |
+| det=0 (c) | 55.16 | 37.42 | 45.61 | 26.74 s |
+| det=1 (r) | 55.44 | 40.07 | 46.05 | 26.81 s |
+| det=1 (c) | 55.48 | 39.19 | 46.02 | 26.84 s |
 
-Різниця в межах розкиду повторів; на Gemma детермінізм нічого не коштує. Гілку злито в `moe-rdna2`
-(b99f77d01f, надіслано). Перший підйом det=1 (d1a) упав на ПЕРШОМУ запиті з illegal memory access, повтор
-пройшов — див. наступний запис.
+The difference is within the spread of repeats; on Gemma determinism costs nothing. The branch was merged into `moe-rdna2`
+(b99f77d01f, pushed). The first start-up of det=1 (d1a) failed on the FIRST request with illegal memory access; the repeat
+passed - see the next entry.
 
-**Швидкість наскрізно, Qwen3.5-35B-A3B** (01.10 10:55–11:22, `tests/tools/queue-moe-det-35b.sh`, `src/vllm-moe`
-b99f77d01f, прилад М3 `kv-concurrency.py`, сукупний декод у спільному вікні, ток/с):
+**Speed end-to-end, Qwen3.5-35B-A3B** (01.10 10:55-11:22, `tests/tools/queue-moe-det-35b.sh`, `src/vllm-moe`
+b99f77d01f, measurement tool M3 `kv-concurrency.py`, aggregate decode in the shared window, tokens/s):
 
-| прогін | 300×1 | 300×4 | 32k×1 декод | 32k префіл |
+| run | 300×1 | 300×4 | 32k×1 decode | 32k prefill |
 |---|---:|---:|---:|---:|
-| det=0 a | 53,99 | 178,0 | 35,5 | 1526 |
-| det=1 a | 53,74 | 176,5 | 37,8 | 1110 |
-| det=0 b | 53,65 | 176,6 | 52,2 | 1642 |
-| det=1 b | 53,29 | 175,6 | 52,3 | 1638 |
+| det=0 a | 53.99 | 178.0 | 35.5 | 1526 |
+| det=1 a | 53.74 | 176.5 | 37.8 | 1110 |
+| det=0 b | 53.65 | 176.6 | 52.2 | 1642 |
+| det=1 b | 53.29 | 175.6 | 52.3 | 1638 |
 
-Декод 300: різниця −0,5…−0,9 % (у межах розкиду повторів 0,6 %). Пара «a» на 32k шумна (декод 35–38 проти
-52 у парі «b», префіл det=1 1110) — перший прохід черги; пара «b» рівна. Мікростендове «−14–17 % префілу
-Qwen» (eager) наскрізно з графами не підтвердилося. ⚠️ Після d1b EngineCore завис у штатній зупинці
-(futex, SIGTERM/SIGINT не діють, воркери вийшли) — очікує рішення людини.
+Decode 300: difference −0.5…−0.9% (within the spread of repeats 0.6%). Pair "a" at 32k is noisy (decode 35-38 against
+52 in pair "b", prefill det=1 1110) - the first pass of the queue; pair "b" is equal. The microbenchmark "−14-17% of prefill
+Qwen" (eager) end-to-end with graphs was not confirmed. ⚠️ After d1b EngineCore hung in the standard shutdown
+(futex, SIGTERM/SIGINT have no effect, the workers exited) - awaits the human's decision.
 
-## Випадкове illegal memory access на першому запиті, ранг TP0 / карта 04:00.0 (01.10.2026, відкрито)
+## Random illegal memory access on the first request, rank TP0 / card 04:00.0 (01.10.2026, open)
 
-П'ять випадків за день на різних деревах і ядрах: h512-tr1 (дерево без `.so`), h512-hip1 і h5b-hip
-(HIP-увага, графи), kl-fp16a (`src/vllm-moe`, fp16-KV, старе MoE — повтор тієї самої конфігурації пройшов),
-mds-d1a (детерміноване MoE — повтор пройшов). Щоразу падає ранг TP0 (карта 0, до неї під'єднано екран), ранг
-TP1 лишається й потребує `kill-stuck-rank.sh`. Для HIP-уваги з графами падіння відтворюване (2 з 2), в eager —
-ні; для решти — випадкове. Імовірно, та сама відкрита вада, що page fault 0x0 на 04:00.0 у 27B (етап 5 плану).
+Five cases in a day on different trees and kernels: h512-tr1 (tree without `.so`), h512-hip1 and h5b-hip
+(HIP attention, graphs), kl-fp16a (`src/vllm-moe`, fp16-KV, old MoE - a repeat of the same configuration passed),
+mds-d1a (deterministic MoE - the repeat passed). Each time rank TP0 falls (card 0, the screen is connected to it), rank
+TP1 remains and needs `kill-stuck-rank.sh`. For HIP attention with graphs the failure is reproducible (2 of 2), in eager -
+no; for the rest - random. Probably the same open defect as the page fault 0x0 on 04:00.0 in 27B (stage 5 of the plan).
 
-**Розмежування 01.10 13:00–13:48** (`tests/tools/queue-hip512-graph-diag.sh`, `src/vllm-gemma-attn` 7a4b1f450e,
-int4-KV, графи CUDA, MoE Triton, кроки probe + pdc): triton ×2, new ×2, new + `AMD_SERIALIZE_KERNEL=3`,
-new + `QLEN_MAX=0` — **6 з 6 пройшли, illegal memory access 0**. Ранкове «HIP + графи падає 2 з 2» тим самим
-кодом не відтворилося; до того ж програміст показав із журналу h5b-hip, що падіння сталося на ПРЕФІЛІ
-(47 токенів, `max_seqlen_q` > `QLEN_MAX`=1), де HIP-ядро декоду не викликається. Висновок: ранкові падіння
-HIP-гілки — прояви цієї випадкової вади, а не ядра head 512. Офлайн-перевірка програміста (захоплення
-`unified_attention` у CUDAGraph із заповнювачами `seq_len=0`, розміри 1/4, довжини 47…30000) — граф і eager
-збігаються побітово.
-Далі за 01.10: hg3-tr1 (Triton, падіння на першому запиті), ct-tr і c2-tr2 (Triton), hg4-tr1 перший запуск
-(Triton, page fault 0x0 від рангу TP0 ще на СТАРТІ, 17:58; рушій не піднявся за 600 с, обидва ранги осиротіли й
-крутились у стані R; знято `kill-stuck-rank.sh` 20:12/20:26 — TP0 уже з дозволу людини попри власний page fault,
-без наслідків, gpu-health 0). Разом ≈ 9 випадків за день, усі на карті 04:00.0, на обох ядрах уваги.
+**Isolation of the cause 01.10 13:00-13:48** (`tests/tools/queue-hip512-graph-diag.sh`, `src/vllm-gemma-attn` 7a4b1f450e,
+int4-KV, CUDA graphs, MoE Triton, steps probe + pdc): triton ×2, new ×2, new + `AMD_SERIALIZE_KERNEL=3`,
+new + `QLEN_MAX=0` - **6 of 6 passed, illegal memory access 0**. The morning "HIP + graphs fails 2 of 2" was not reproduced by the same
+code; moreover, the programmer showed from the h5b-hip log that the failure happened at PREFILL
+(47 tokens, `max_seqlen_q` > `QLEN_MAX`=1), where the HIP decode kernel is not called. Conclusion: the morning failures
+of the HIP branch are manifestations of this random defect, not of the head-512 kernel. Offline check by the programmer (capture
+of `unified_attention` in CUDAGraph with placeholders `seq_len=0`, sizes 1/4, lengths 47…30000) - the graph and eager
+match bitwise.
+Further on 01.10: hg3-tr1 (Triton, failure on the first request), ct-tr and c2-tr2 (Triton), hg4-tr1 first launch
+(Triton, page fault 0x0 from rank TP0 already at START, 17:58; the engine did not come up in 600 s, both ranks became orphaned and
+spun in state R; cleared with `kill-stuck-rank.sh` 20:12/20:26 - TP0 already with the human's permission despite its own page fault,
+without consequences, gpu-health 0). In total ≈ 9 cases in a day, all on card 04:00.0, on both attention kernels.
 
-**Асинхронне планування не винне** (01.10 23:07 – 02.10 00:47, `tests/tools/queue-async-fault.sh`, почергово
-контроль (async увімкнене типово — `vllm/config/vllm.py:1197`) і `--no-async-scheduling` (у конфігурації сервера
-`async_scheduling: False`); Triton, int4-KV, графи, лише проба): дійсних підйомів 17 — контроль 2 page fault з 9
-(a4 на першому запиті, b3 на СТАРТІ, 2 хв після запуску), без асинхронного 1 з 8 (a3, на першому запиті). Решта
-22 рядки черги недійсні: після b3 ранги лишилися на картах (стенд обірвала межа черги 1500 с раніше, ніж він записав
-STOP-FAIL), і наступні стенди виходили з `VLLM-OFF-FAIL`, а черга рахувала їх «ок» — вада приладу, виправлено в
-`tests/tools/queue-fault-serial.sh` («ок» лише за успішною пробою, прибирання за станом KFD після кожного підйому).
-Збій отже буває і на старті (профілювальний прогін / захоплення графів), і на першому запиті — не вада запиту.
+**Asynchronous scheduling is not to blame** (01.10 23:07 - 02.10 00:47, `tests/tools/queue-async-fault.sh`, alternating
+control (async enabled by default - `vllm/config/vllm.py:1197`) and `--no-async-scheduling` (in the server configuration
+`async_scheduling: False`); Triton, int4-KV, graphs, probe only): valid start-ups 17 - control 2 page faults of 9
+(a4 on the first request, b3 at START, 2 min after launch), without asynchronous 1 of 8 (a3, on the first request). The remaining
+22 queue lines are invalid: after b3 the ranks remained on the cards (the test machine was cut off by the queue limit 1500 s before it wrote
+STOP-FAIL), and the next test machines came out with `VLLM-OFF-FAIL`, and the queue counted them as "ok" - a defect of the instrument, fixed in
+`tests/tools/queue-fault-serial.sh` ("ok" only on a successful probe, cleanup by KFD state after each start-up).
+So the failure occurs both at start-up (profiling run / graph capture) and on the first request - it is not a defect of the request.
 
-**Серіалізація ядер прибирає збій** (02.10 03:41–05:06, `tests/tools/queue-fault-serial.sh`, `AMD_SERIALIZE_KERNEL=3`,
-решта як вище): **0 page fault з 20 підйомів** проти 3 з 17 без неї тієї ж ночі (ймовірність 0/20 при ≈15 % — ≈4 %).
-Отже збій залежить від часових співвідношень між ядрами/потоками (гонка), а не від самого ядра чи карти як такої.
-Розвідка коду (вбудований дослідник, 02.10): власних потоків у ядрах форку немає; кандидати — (1) рідний broadcast
-RCCL розсилки обраних токенів (`gpu_model_runner.py:3855-3935`, перший виклик — на першому запиті, ліниве створення
-третього комунікатора; у коді задокументовано ваду RCCL цієї пари з тим самим підписом 0x0/TCP/04:00.0),
-(2) незахищені `non_blocking` копії із закріпленої пам'яті в `_dummy_run` (`prepare_inputs_event is None` без async;
-`gpu_model_runner.py:4119-4122, 6397-6399`) — для збоїв на старті, (3) власний host all-reduce
-(`VLLM_ROCM_HOST_ALL_REDUCE=1` діє попри `--disable-custom-all-reduce`). Перевірка (1) —
+**Serialization of kernels removes the failure** (02.10 03:41-05:06, `tests/tools/queue-fault-serial.sh`, `AMD_SERIALIZE_KERNEL=3`,
+the rest as above): **0 page faults in 20 start-ups** against 3 of 17 without it the same night (probability 0/20 at ≈15% - ≈4%).
+Thus the failure depends on timing relations between kernels/streams (a race), not on the kernel or card as such.
+Code reconnaissance (built-in researcher, 02.10): the kernels of the fork have no own threads; candidates - (1) the native broadcast
+RCCL of the selected tokens (`gpu_model_runner.py:3855-3935`, the first call - on the first request, lazy creation
+of the third communicator; the code documents an RCCL defect of this pair with the same signature 0x0/TCP/04:00.0),
+(2) unprotected `non_blocking` copies from pinned memory in `_dummy_run` (`prepare_inputs_event is None` without async;
+`gpu_model_runner.py:4119-4122, 6397-6399`) - for start-up failures, (3) the own host all-reduce
+(`VLLM_ROCM_HOST_ALL_REDUCE=1` takes effect despite `--disable-custom-all-reduce`). Check (1) -
 `tests/tools/queue-fault-ab.sh`, `VLLM_ROCM_TP_SYNC_VIA_ALLREDUCE=0/1`.
 
-**Зведення нічних дослідів 01–02.10** (Gemma 4, `src/vllm-gemma-attn` 7a4b1f450e, Triton, int4-KV, графи, GPUS=0,1,
-лише проба). Фаза: «старт» — після `torch.compile took`, на першому `_dummy_run` профілювального прогону, до першого
-запиту; «перший запит» — у кроці, де вперше розсилаються обрані токени.
+**Summary of the night experiments 01-02.10** (Gemma 4, `src/vllm-gemma-attn` 7a4b1f450e, Triton, int4-KV, graphs, GPUS=0,1,
+probe only). Phase: "start" - after `torch.compile took`, at the first `_dummy_run` of the profiling run, before the first
+request; "first request" - at the step where the selected tokens are broadcast for the first time.
 
-| дослід | розсилка токенів | підйомів | збій на старті | збій на першому запиті |
+| experiment | token broadcast | start-ups | failure at start | failure on the first request |
 |---|---|---:|---:|---:|
-| `queue-async-fault.sh` (async і без) | рідний RCCL | 17 | 1 | 2 |
-| `queue-fault-serial.sh`, `AMD_SERIALIZE_KERNEL=3` | рідний RCCL | 20 | 0 | 0 |
-| `queue-fault-ab.sh` s1–s6, плече A | рідний RCCL | 36 | 0 | 3 |
-| `queue-fault-ab.sh` s1–s6, плече B (`VLLM_ROCM_TP_SYNC_VIA_ALLREDUCE=1`) | обхід через all_reduce | 36 | 4 | 0 (з 32, що дійшли до запиту) |
+| `queue-async-fault.sh` (async and without) | native RCCL | 17 | 1 | 2 |
+| `queue-fault-serial.sh`, `AMD_SERIALIZE_KERNEL=3` | native RCCL | 20 | 0 | 0 |
+| `queue-fault-ab.sh` s1-s6, arm A | native RCCL | 36 | 0 | 3 |
+| `queue-fault-ab.sh` s1-s6, arm B (`VLLM_ROCM_TP_SYNC_VIA_ALLREDUCE=1`) | bypass via all_reduce | 36 | 4 | 0 (of 32 that reached the request) |
 
-Висновки (з мірою певності):
-* **Збої на старті не залежать від шляху розсилки**: прапорець діє лише в `_tp_sync_sampled_tokens`, яку кличе тільки
-  `execute_model` (`gpu_model_runner.py:4925`); 4 проти 0 у плечах — випадковий розподіл. Без серіалізації разом 5 з 89
-  (≈6 %). Причина відкрита; кандидат розвідки — незахищені `non_blocking` копії із закріпленої пам'яті в `_dummy_run`.
-* **Збої на першому запиті — лише з рідним broadcast RCCL**: 5 з 52 (дослід async + плече A), з обходом 0 з 32.
-  Окремо ця різниця слабка (ймовірність 0 з 32 при 7–10 % ≈ 0,04–0,1), але збігається з механізмом: збій саме в кроці
-  першої розсилки, коли ліниво створюється третій комунікатор RCCL, а в коді задокументовано ваду RCCL цієї пари
-  з тим самим підписом (0x0, TCP, 04:00.0). **Робоча гіпотеза, не доведено.**
-* Серіалізація ядер прибирає обидві фази (0 з 20).
+Conclusions (with a degree of certainty):
+* **Failures at start-up do not depend on the broadcast path**: the flag acts only in `_tp_sync_sampled_tokens`, which is called only by
+  `execute_model` (`gpu_model_runner.py:4925`); 4 against 0 across the arms - a random distribution. Without serialization in total 5 of 89
+  (≈6%). The cause is open; the candidate of the reconnaissance - unprotected `non_blocking` copies from pinned memory in `_dummy_run`.
+* **Failures on the first request - only with the native RCCL broadcast**: 5 of 52 (the async experiment + arm A), with the bypass 0 of 32.
+  Taken separately this difference is weak (probability 0 of 32 at 7-10% ≈ 0.04-0.1), but it coincides with the mechanism: the failure precisely at the step
+  of the first broadcast, when the third RCCL communicator is created lazily, and the code documents a defect of RCCL of this pair
+  with the same signature (0x0, TCP, 04:00.0). **Working hypothesis, not proven.**
+* Kernel serialization removes both phases (0 of 20).
 
-**03.10, PP=2 Gemma (gp-pp2):** `hipErrorIllegalAddress` на першому запиті, page fault 0x0 на 04:00.0 — у
-конвеєрі (TP=1) розсилки обраних токенів між рангами TP немає взагалі. Отже збій першого запиту можливий і без
-рідного broadcast RCCL: гіпотеза (1) не пояснює всіх випадків, механізм спільний для TP і PP (одиничне
-спостереження).
+**03.10, PP=2 Gemma (gp-pp2):** `hipErrorIllegalAddress` on the first request, page fault 0x0 on 04:00.0 - in
+the pipeline (TP=1) there is no broadcast of the selected tokens between TP ranks at all. Thus a first-request failure is possible even without
+the native RCCL broadcast: hypothesis (1) does not explain all cases, the mechanism is common to TP and PP (a single
+observation).
 
-Вада приладу: ланцюг черг s3–s6 мав зовнішню межу `timeout 6000`, s6 (12 підйомів ≈ 60–90 хв з паузами на прибирання)
-її перевищив — останній підйом s66-B (збій на старті 11:57) не записано в підсумок черги, ранги лишилися на картах до
-13:23. Межа ланцюга мусить перевищувати найдовшу чергу з запасом.
+A defect of the instrument: the chain of queues s3-s6 had an external limit `timeout 6000`, s6 (12 start-ups ≈ 60-90 min with pauses for cleanup)
+exceeded it - the last start-up s66-B (failure at start 11:57) was not recorded in the queue summary, the ranks remained on the cards until
+13:23. The limit of the chain must exceed the longest queue with a margin.
 
-## Обернений порядок карт (`HIP_VISIBLE_DEVICES=1,0`) вішає перший крок декоду (01.10.2026, відкрито)
+## Reversed card order (`HIP_VISIBLE_DEVICES=1,0`) hangs the first decode step (01.10.2026, open)
 
-Gemma 4 26B-A4B, TP=2, `src/vllm-gemma-attn` 7a4b1f450e, Triton, int4-KV, графи (`tests/tools/queue-card0-fault.sh`,
-змінна стенда `GPUS`): з `GPUS=1,0` (ранг TP0 на 07:00.0) **3 з 3** підйомів зависли на першому запиті —
-`TimeoutError: RPC call to sample_tokens timed out`, page fault немає, illegal memory access немає; ранги лишаються
-й потребують `kill-stuck-rank.sh`. З `GPUS=0,1` у тій самій черзі — 4 з 4 без збою. Причина не з'ясована; через це
-дослід «обміняти карти, щоб відділити ваду рангу 0 від карти 0» поставити не вдалося (див. попередній запис).
+Gemma 4 26B-A4B, TP=2, `src/vllm-gemma-attn` 7a4b1f450e, Triton, int4-KV, graphs (`tests/tools/queue-card0-fault.sh`,
+test machine variable `GPUS`): with `GPUS=1,0` (rank TP0 on 07:00.0) **3 of 3** start-ups hung on the first request -
+`TimeoutError: RPC call to sample_tokens timed out`, no page fault, no illegal memory access; the ranks remain
+and need `kill-stuck-rank.sh`. With `GPUS=0,1` in the same queue - 4 of 4 without failure. The cause is not established; because of this
+the experiment "swap the cards to separate the defect of rank 0 from card 0" could not be set up (see the previous entry).
 
-## Gemma 4 на PP=3: OOM робочого буфера MoE RDNA2 на чотирьох довгих префілах (03.10.2026)
+## Gemma 4 at PP=3: OOM of the MoE RDNA2 working buffer on four long prefills (03.10.2026)
 
-`cap-pp3` (`tests/tools/gemma4-tp2.sh`, PP=3, `UTIL=0.97`, `CTX=262144`, `MAXSEQ=16`, дерево `src/vllm-moe`
-a8de020c41): точка 125 тис. × 4 — `torch.OutOfMemoryError: … Tried to allocate 352.00 MiB. GPU 0 … 0 bytes is free`
-у `moe_q_gemm_rdna2_ext().moe_gemm` (стадія 0, карта з екраном), сервер упав; 250 тис. × 1 перед тим пройшла.
-Робочий буфер ядра MoE залежить від розподілу токенів за експертами й не врахований профілюванням пам'яті на старті;
-на TP=2 та сама точка проходить (проміжні тензори на ранг удвічі менші). Обхід — нижчий `UTIL` для PP (не перевірено);
-виправлення — резерв робочого буфера під найгірший випадок при профілюванні. Журнал `logs/gemma4-cap-pp3.server.log`.
+`cap-pp3` (`tests/tools/gemma4-tp2.sh`, PP=3, `UTIL=0.97`, `CTX=262144`, `MAXSEQ=16`, tree `src/vllm-moe`
+a8de020c41): point 125 thousand × 4 - `torch.OutOfMemoryError: … Tried to allocate 352.00 MiB. GPU 0 … 0 bytes is free`
+in `moe_q_gemm_rdna2_ext().moe_gemm` (stage 0, card with the screen), the server fell; 250 thousand × 1 passed before that.
+The working buffer of the MoE kernel depends on the distribution of tokens across experts and is not accounted for by the memory profiling at start-up;
+at TP=2 the same point passes (intermediate tensors per rank are half as large). The workaround - a lower `UTIL` for PP (not verified);
+the fix - reserve the working buffer for the worst case during profiling. Log `logs/gemma4-cap-pp3.server.log`.
 
-## Gemma 4: illegal memory access у MoE RDNA2 під час профілювання при старті (03.10, одиничний)
+## Gemma 4: illegal memory access in MoE RDNA2 during profiling at start-up (03.10, single case)
 
-03.10 07:27, прогін thinkend4096 (`moe-rdna2` ae8d772674, TP=2, `UTIL=0.97`, `CTX=131072`, `MAXSEQ=16`, порція 8192):
-після холодного `torch.compile` (119 с) `profile_run` упав у `moe_forward` (`_apply_quant_method`) з
-`hipErrorIllegalAddress`; у ядрі — PERMISSION_FAULTS на 0000:04:00.0. Ранг 1 застряг, не реагував на SIGTERM;
-знято `kill-stuck-rank.sh` після SIGTERM рушію (ранг став осиротілим), gpu-health = 0. Той самий запуск із
-того самого дерева о 06:43 (think4096, лише інша фраза завершення міркування) і о 07:44 (Н6, `CTX=262144`) піднявся.
-Серед 220 журналів Gemma — ще три поодинокі illegal memory access (gp-pp2, gf-tr2, fab-s65-A), без зв'язку з MoE.
-Не відтворено; підозра — гонка чи межа робочого буфера ядра MoE на порції 8192. Журнал:
+03.10 07:27, run thinkend4096 (`moe-rdna2` ae8d772674, TP=2, `UTIL=0.97`, `CTX=131072`, `MAXSEQ=16`, chunk 8192):
+after a cold `torch.compile` (119 s) `profile_run` failed in `moe_forward` (`_apply_quant_method`) with
+`hipErrorIllegalAddress`; in the kernel - PERMISSION_FAULTS on 0000:04:00.0. Rank 1 got stuck, did not respond to SIGTERM;
+cleared with `kill-stuck-rank.sh` after SIGTERM to the engine (the rank became orphaned), gpu-health = 0. The same launch from
+the same tree at 06:43 (think4096, only a different reasoning-closing phrase) and at 07:44 (N6, `CTX=262144`) started.
+Among 220 Gemma logs there are three more isolated illegal memory access cases (gp-pp2, gf-tr2, fab-s65-A), unrelated to MoE.
+Not reproduced; suspicion - a race or the limit of the working buffer of the MoE kernel at chunk 8192. Log:
 `logs/gemma4-thinkend4096.server.start-fault1.log`.

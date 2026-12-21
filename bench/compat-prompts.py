@@ -7,8 +7,8 @@ for 16 output tokens. Exit status 1 means any error, empty response or short out
 
     python3 compat-prompts.py http://127.0.0.1:8100
 
-The model name is read from MODEL_NAME (default "q9"). The prompts are written in
-Ukrainian on purpose: the token counts they produce are part of the measurement.
+The model name is read from MODEL_NAME (default "q9"). The prompt texts are part of the
+measurement: changing them changes the token counts.
 """
 import json
 import os
@@ -17,9 +17,9 @@ import threading
 import urllib.request
 
 BASE = sys.argv[1]
-PROMPT = ("Поясни одним абзацом, чому тензорний паралелізм на двох "
-          "відеокартах потребує швидкого обміну між ними.")
-WORD = " слово"
+PROMPT = ("Explain in one paragraph why tensor parallelism on two "
+          "graphics cards needs fast data exchange between them.")
+WORD = " word"
 
 
 def completion(prompt, max_tokens=16):
@@ -35,7 +35,7 @@ def completion(prompt, max_tokens=16):
 # Prompts of 1..3 tokens. Without speculation only these give a batch with max q_len
 # 2..3, which exercises the HIP attention path at VLLM_ROCM_INT4_DECODE_QLEN_MAX=3,
 # both alone and mixed with decode.
-TINY = ["Так", "Привіт", "Hello world", "1 2", "Ок."]
+TINY = ["Yes", "Hi", "Hello world", "1 2", "OK."]
 
 
 def mixed():
@@ -44,7 +44,7 @@ def mixed():
 
     def long_decode(i):
         try:
-            completion(PROMPT + f" Варіант {i}.", max_tokens=300)
+            completion(PROMPT + f" Variant {i}.", max_tokens=300)
         except Exception as e:  # noqa: BLE001
             errs.append(e)
 
@@ -62,7 +62,7 @@ def mixed():
 
 def main():
     bad = 0
-    cases = [PROMPT] + TINY + ["Рахуй:" + WORD * n for n in range(4, 64, 3)]
+    cases = [PROMPT] + TINY + ["Count:" + WORD * n for n in range(4, 64, 3)]
     for p in cases:
         try:
             pt, ct = completion(p)

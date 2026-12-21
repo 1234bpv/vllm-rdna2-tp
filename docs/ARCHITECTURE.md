@@ -1,7 +1,7 @@
 # Architecture: what this fork changes in vLLM and why
 
 The fork is one patch against vLLM `c296851a7d`: 90 files, 29 of them new (`patches/MODIFIED_FILES.txt`). Everything is behind checks for gfx10 or
-behind environment switches, listed in [SWITCHES.md](SWITCHES.md). The code comments in the patch are in Ukrainian and refer to the working notes.
+behind environment switches, listed in [SWITCHES.md](SWITCHES.md). The code comments in the patch refer to the working notes.
 Measurements below were taken on one RX 6800 or on the RX 6800 + RX 6800 XT pair at 1600 MHz; dates and sources are in
 [docs/notes/](notes/README.md).
 
@@ -96,7 +96,7 @@ in a test, against 0 with it.
 
 ### Tile sizes
 
-Every linear layer goes through the Triton W4A16 GEMM. Measured on one RX 6800, *K* = 5120, group size 128, *M* = 2048:
+At first every linear layer went through the Triton W4A16 GEMM. Measured on one RX 6800 in August 2026 (the clock was not recorded), *K* = 5120, group size 128, *M* = 2048:
 
 | Tile M × N × K | N = 5120 | N = 17408 |
 |---|---:|---:|
@@ -123,7 +123,7 @@ Unrolling the inner loop, `ds_read_b128` and an 8 × 8 micro-tile were rejected 
 
 | Format | Kernel | TOPS | Status |
 |---|---|---:|---|
-| W4A16 | Triton, tile 32 × 128 × 32 | 9.5 | Default for decode |
+| W4A16 | Triton, tile 32 × 128 × 32 | 9.5 | M from 65 to 255. Decode (M up to 64) uses the HIP kernel `skinny_int4_ext`, 8 rows per launch |
 | W4A8 | HIP, signed int8 activations, `v_dot4` | 25.3 | Used in prefill by the 27B and 9B presets (`VLLM_ROCM_W4A8=256`) |
 | W4A4 | HIP, int4 activations, `v_dot8`, scale per group | 49.3 | Off: on 9B, perplexity rose by 19.9 %, the cheapest variant still 6.2 % |
 | fp16 | hipBLASLt, unquantized, for reference | 20.2 | |
@@ -145,10 +145,10 @@ that beats the roofline is a bug.
 
 ### Unquantized layers and MoE experts
 
-- `VLLM_ROCM_W8A16=1` quantizes unquantized linear layers to int8 with a per-row scale at load time, and decodes through the HIP kernel `w8a16_skinny`: TG ×1.18–1.23 on Qwen3.6-35B-A3B.
+- `VLLM_ROCM_W8A16=1` quantizes unquantized linear layers to int8 with a per-row scale at load time, and decodes through the HIP kernel `w8a16_skinny`: TG ×1.18-1.23 on Qwen3.6-35B-A3B.
 - `VLLM_ROCM_MOE_RDNA2=1` uses a native HIP kernel for compressed-tensors W4A16 MoE experts, ported from the RDNA3 path of upstream. By default it sums partial results in fp32 in a fixed order,
   because atomic fp16 accumulation gave different tokens between runs (KL 0.041, top-1 agreement 93.1 %). The repeat then gives KL 0.
-- `VLLM_ROCM_GEMMA4_FUSE_FFN_AR=1` joins the two reductions of the dense and MoE parts of Gemma 4 into one, 30 fewer all-reduces per step: +0.8–2 %.
+- `VLLM_ROCM_GEMMA4_FUSE_FFN_AR=1` joins the two reductions of the dense and MoE parts of Gemma 4 into one, 30 fewer all-reduces per step: +0.8-2 %.
 
 ## Attention and the 4-bit KV cache
 
@@ -166,8 +166,8 @@ Qwen3.8-27B with UD-Q4_K_XL GGUF weights, W4A8, TP=2, window 163,840, 31 Aug 202
 
 Later HIP kernels:
 
-- **Decode attention** (`int4_decode_attn.hip`): cuts the context-dependent part of a step by ×3.3, from 86.5 to 26.3 µs per 1,000 context tokens (`docs/notes/measurements/2026-09-28-mtp-attention-results.md`). TG ×1.17–1.36 on Qwen3.8-27B.
-- **Prefill attention** (`int4_prefill_attn.hip`): PP ×1.62–2.18 on Gemma 4, ×1.32 on Qwen3.6.
+- **Decode attention** (`int4_decode_attn.hip`): cuts the context-dependent part of a step by ×3.3, from 86.5 to 26.3 µs per 1,000 context tokens (`docs/notes/measurements/2026-09-28-mtp-attention-results.md`). TG ×1.17-1.36 on Qwen3.8-27B.
+- **Prefill attention** (`int4_prefill_attn.hip`): PP ×1.62-2.18 on Gemma 4, ×1.32 on Qwen3.6.
 
 Prefill still slows down with the prompt length, because the cost of attention grows quadratically with the context. This is the main open item for long prompts.
 
@@ -176,8 +176,8 @@ Prefill still slows down with the prompt length, because the cost of attention g
 Qwen3.8-27B has an MTP head that drafts 2 tokens, and the full model verifies them in one step. With sampling at temperature 1.0, generation in Ukrainian broke: 0 of 16 runs were good with MTP,
 16 of 16 without it.
 
-A draft token is accepted at random, and each TP rank had its own generator, so the ranks accepted different numbers of tokens on 23.0 % of steps. The 48 linear-attention layers advanced their
-recurrent state by that number before the ranks exchanged the chosen tokens. A KV cache survives such a mismatch, because rejected positions are overwritten. A recurrent state does not, because
+A draft token is accepted at random. Each TP rank samples on its own and relies on the same seed, but the PyTorch generator kernels on HIP split the sequence by the number of compute units, and the two cards differ (60 and 72): the same seed gave different values for 75.3 % of a tensor. So the ranks accepted different numbers of tokens on 23.0 % of steps. A pair of identical cards may not show the defect; this was not tested. The 48 linear-attention layers advanced their
+recurrent state by that number before the ranks agreed on the chosen tokens. Upstream vLLM has no such exchange under TP; the first fix of this project broadcast the tokens at the end of the step, too late for the recurrent state. A KV cache survives such a mismatch, because rejected positions are overwritten. A recurrent state does not, because
 it accumulates. The fix sends the chosen tokens between the ranks before the state is advanced: 16 of 16 good runs. Greedy decoding hid the bug, because it does not use the random generator.
 
 Other MTP details:
@@ -200,7 +200,7 @@ driver and freeze the machine. `VLLM_ROCM_NO_SIGKILL=1` (default) skips forced k
 
 ## What did not work
 
-- **Profiler attribution.** Collectives looked like 49 % of decode time under RCCL; removing them, with the host all-reduce in place, showed 8 %. Two optimizations were built on the wrong diagnosis.
+- **Profiler attribution.** Collectives looked like 49 % of decode time under RCCL; removing them, with the host all-reduce in place, showed 8 %. Two changes were built on the wrong diagnosis.
 - **vLLM's skinny GEMMs** compute wrong results on gfx1030. The cause is unknown.
 - **W4A4** is fast but costs too much accuracy.
 - **MTP with several streams.** A kernel for up to 8 rows (`skinny_int4_ext`) removed the loss with 2 streams, where a step has 6 tokens. With 4 streams a step has 12 tokens, so each W4A16 linear layer runs twice per step, which is the likely cause of the smaller gain there. On an agent workload with 4 clients the gain is 5.6 %.

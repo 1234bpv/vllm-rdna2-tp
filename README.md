@@ -15,7 +15,7 @@ do not need P2P access to each other. Nothing was measured at stock clocks.
 | Qwen3.6-35B-A3B, prompt of 125,000 tokens, window 131,072 | decode **58.8 tokens/s**, prompt processing **1,289 tokens/s** |
 | The same point in llama.cpp on the same two cards, Q4_K_M | 20.4 tokens/s, 839 tokens/s |
 | Qwen3.8-27B in llama.cpp on the same two cards, Q4_0, prompt of 125,000 tokens | 7.1 tokens/s, 317 tokens/s: higher prompt processing than this fork, a fifth of its decode |
-| Decode with this all-reduce against RCCL, direct A/B | about **+7 %** (6.6–7.9 %) with one stream on Qwen3.8-27B and Qwen3.5-9B; no measurable gain with several streams or on Qwen3.6-35B-A3B |
+| Decode with this all-reduce against RCCL, direct A/B | about **+7 %** (6.6-7.9 %) with one stream on Qwen3.8-27B and Qwen3.5-9B; no measurable gain with several streams or on Qwen3.6-35B-A3B |
 | One exchange between the cards, decode size (5,120 fp16 elements), microbenchmark in a loop | **17 µs**, against about 164 µs through RCCL. This ×9.6 does not carry over to a decode step |
 
 The project is not affiliated with AMD or with the vLLM project. AMD does not list the RX 6800 or RX 6800 XT as supported
@@ -70,19 +70,19 @@ matrix with `VLLM_ROCM_HOST_ALL_REDUCE=0` (RCCL) and `=1` (default):
 <!-- table:all-reduce-ab -->
 | Model | Prompt × streams | TG, RCCL | TG, this fork | TG gain | PP, RCCL | PP, this fork | Runs |
 |---|---|---:|---:|---:|---:|---:|---:|
-| Qwen3.8-27B | 300 × 1 | 35.3 | 37.7 | +6.9 % | — | — | 3 / 3 |
+| Qwen3.8-27B | 300 × 1 | 35.3 | 37.7 | +6.9 % | - | - | 3 / 3 |
 | Qwen3.8-27B | 32k × 1 | 34.1 | 36.8 | +7.9 % | 555 | 556 | 3 / 3 |
-| Qwen3.5-9B | 300 × 1 | 74.9 | 79.9 | +6.6 % | — | — | 1 / 1 |
-| Qwen3.5-9B | 300 × 4 | 258.5 | 254.5 | -1.6 % | — | — | 1 / 1 |
+| Qwen3.5-9B | 300 × 1 | 74.9 | 79.9 | +6.6 % | - | - | 1 / 1 |
+| Qwen3.5-9B | 300 × 4 | 258.5 | 254.5 | -1.6 % | - | - | 1 / 1 |
 | Qwen3.5-9B | 8k × 1 | 74.1 | 79.1 | +6.8 % | 2524 | 2537 | 1 / 1 |
 | Qwen3.5-9B | 8k × 4 | 248.3 | 246.6 | -0.7 % | 2534 | 2555 | 1 / 1 |
-| Qwen3.6-35B-A3B | 300 × 1 | 67.4 | 65.4 | -2.9 % | — | — | 1 / 1 |
-| Qwen3.6-35B-A3B | 300 × 4 | 206.4 | 204.6 | -0.9 % | — | — | 1 / 1 |
+| Qwen3.6-35B-A3B | 300 × 1 | 67.4 | 65.4 | -2.9 % | - | - | 1 / 1 |
+| Qwen3.6-35B-A3B | 300 × 4 | 206.4 | 204.6 | -0.9 % | - | - | 1 / 1 |
 | Qwen3.6-35B-A3B | 32k × 1 | 65.1 | 63.7 | -2.1 % | 2083 | 2138 | 1 / 1 |
 | Qwen3.6-35B-A3B | 32k × 2 | 110.6 | 113.7 | +2.7 % | 2135 | 2167 | 1 / 1 |
 <!-- /table:all-reduce-ab -->
 
-With one stream, decode gains about 7 % (6.6–7.9 %) on Qwen3.8-27B and, in one run per mode, on Qwen3.5-9B. With several streams and on Qwen3.6-35B-A3B the differences
+With one stream, decode gains about 7 % (6.6-7.9 %) on Qwen3.8-27B and, in one run per mode, on Qwen3.5-9B. With several streams and on Qwen3.6-35B-A3B the differences
 are between −3 % and +3 %, which is within the spread of repeats, so no gain is shown there. Prompt processing does not change.
 The speed against llama.cpp below therefore comes mostly from the kernels described in
 [ARCHITECTURE.md](docs/ARCHITECTURE.md), not from the exchange. See the full
@@ -109,8 +109,8 @@ tokens, temperature 0.
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | Qwen3.8-27B | W4A16 AWQ g128 | 262,144 | 580,663 | 630 | 555 | 283 | 441 | 38.0 | 36.7 | 34.6 | 116.7 | 57.2 |
 | Qwen3.8-27B + MTP | W4A16 AWQ g128 | 262,144 | 378,352 | 610 | 533 | 271 | 461 | 73.0 | 66.0 | 63.5 | 103.6 | 81.8 |
-| Qwen3.5-9B | W4A16 AWQ g128 | 262,144 | 2,464,936 | 1676 | 2525 (8k) | — | — | 80.4 | 79.9 (8k) | — | 257.5 | — |
-| Qwen3.5-9B + MTP | W4A16 AWQ g128 | 262,144 | 1,904,288 | 1500 | 2267 (8k) | — | — | 127.6 | 118.4 (8k) | — | 254.2 | — |
+| Qwen3.5-9B | W4A16 AWQ g128 | 262,144 | 2,464,936 | 1676 | 2525 (8k) | - | - | 80.4 | 79.9 (8k) | - | 257.5 | - |
+| Qwen3.5-9B + MTP | W4A16 AWQ g128 | 262,144 | 1,904,288 | 1500 | 2267 (8k) | - | - | 127.6 | 118.4 (8k) | - | 254.2 | - |
 | Qwen3.5-35B-A3B | MoE W4A16 AWQ | 131,072 | 584,782 | 1181 | 2176 | 1361 | 92 | 52.8 | 52.1 | 50.0 | 175.2 | 80.8 |
 | Qwen3.5-35B-A3B + MTP | MoE W4A16 AWQ | 131,072 | 268,101 | 1163 | 2036 | 1232 | 101 | 105.0 | 104.4 | 97.9 | 178.0 | 133.6 |
 | Qwen3.6-35B-A3B | MoE CT-INT4 + W8A16 | 131,072 | 860,370 | 1154 | 2094 | 1289 | 97 | 66.1 | 64.2 | 58.8 | 206.3 | 99.8 |
@@ -120,7 +120,7 @@ tokens, temperature 0.
 <!-- /table:summary -->
 
 Everything was measured on the release tree on 5 Nov 2026, unless a cell is marked `*`: such a point was not repeated and comes
-from an earlier run. The Qwen3.6-35B-A3B + MTP row with the window 131,072 is from 6–7 Oct 2026, on the direct parent of the
+from an earlier run. The Qwen3.6-35B-A3B + MTP row with the window 131,072 is from 6-7 Oct 2026, on the direct parent of the
 release tree.
 
 Read these numbers with four cautions:
@@ -128,7 +128,7 @@ Read these numbers with four cautions:
 1. **The gain of MTP falls with the number of streams.** On Qwen3.8-27B at 32k it is 1.8× with one stream, 1.6× with two and 1.1× with four.
    On a real agent workload with 4 clients, MTP reduced the wall time of Qwen3.6-35B-A3B by 5.6 % (189.8 to 179.1 s).
    One stream on a real workload was not measured.
-2. **Repeats without MTP.** TG repeats within 0–3.8 % and PP on long prompts within 0–5.1 %. Do not interpret smaller
+2. **Repeats without MTP.** TG repeats within 0-3.8 % and PP on long prompts within 0-5.1 %. Do not interpret smaller
    differences. PP of short prompts depends on warm-up: it is not shown with several streams, where repeats differ by up to
    75 %, and the 211 of Gemma 4 is the first point after a start.
 3. **Repeats with MTP spread much more.** Two starts of the release tree gave a TG of 123.7 and 96.5 at the same point
@@ -148,8 +148,8 @@ has the higher PP at 125,000 tokens.
 <!-- table:vs-llamacpp-q4 -->
 | Prompt × streams | Fork PP | Fork TG | Fork TTFT, s | llama.cpp PP | llama.cpp TG | llama.cpp TTFT, s | PP ratio | TG ratio |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 300 × 1 | — | 66.1 | 0.3 | — | 59.5 | 1.0 | — | ×1.11 |
-| 300 × 4 | — | 206.3 | 0.8 | — | 144.7 | 1.2 | — | ×1.43 |
+| 300 × 1 | - | 66.1 | 0.3 | - | 59.5 | 1.0 | - | ×1.11 |
+| 300 × 4 | - | 206.3 | 0.8 | - | 144.7 | 1.2 | - | ×1.43 |
 | 32k × 1 | 2094 | 64.2 | 16 | 1341 | 38.2 | 24 | ×1.56 | ×1.68 |
 | 32k × 2 | 2167 | 113.7 | 30 | 987 | 60.8 | 66 | ×2.20 | ×1.87 |
 | 125k × 1 | 1289 | 58.8 | 97 | 839 | 20.4 | 149 | ×1.54 | ×2.88 |
@@ -159,7 +159,7 @@ has the higher PP at 125,000 tokens.
 ### Against pipeline parallelism on three cards
 
 Tensor parallelism on two cards decodes faster than pipeline parallelism on three cards of the same fork. Pipeline
-parallelism has the higher PP on long prompts in most rows, and it holds more KV cache. The Gemma 4 rows are from 3–4 Oct 2026, and two
+parallelism has the higher PP on long prompts in most rows, and it holds more KV cache. The Gemma 4 rows are from 3-4 Oct 2026, and two
 of them predate the HIP prefill kernel. The ratios are TP=2 to pipeline; the
 notes on these rows are in [PERFORMANCE.md](docs/PERFORMANCE.md#against-pipeline-parallelism-on-three-cards).
 
@@ -170,9 +170,9 @@ notes on these rows are in [PERFORMANCE.md](docs/PERFORMANCE.md#against-pipeline
 | Qwen3.8-27B | 32k × 1 | 555 | 36.7 | 685 | 19.2 | ×0.81 | ×1.91 |
 | Qwen3.8-27B | 125k × 1 | 283 | 34.6 | 355 | 15.2 | ×0.80 | ×2.28 |
 | Qwen3.8-27B | 125k × 2 | 281 | 57.2 | 413 * | 21.1 * | ×0.68 | ×2.71 |
-| Gemma 4 26B-A4B, 3–4 Oct | 250k × 1 | 692 | 42.8 | 338 | 9.5 | ×2.04 | ×4.48 |
-| Gemma 4 26B-A4B, 3–4 Oct | 125k × 4 | 555 | 135.5 | 1433 | 49.7 | ×0.39 | ×2.73 |
-| Gemma 4 26B-A4B, 3–4 Oct | 64k × 8 | 858 | 198.7 | 2150 | 82.5 | ×0.40 | ×2.41 |
+| Gemma 4 26B-A4B, 3-4 Oct | 250k × 1 | 692 | 42.8 | 338 | 9.5 | ×2.04 | ×4.48 |
+| Gemma 4 26B-A4B, 3-4 Oct | 125k × 4 | 555 | 135.5 | 1433 | 49.7 | ×0.39 | ×2.73 |
+| Gemma 4 26B-A4B, 3-4 Oct | 64k × 8 | 858 | 198.7 | 2150 | 82.5 | ×0.40 | ×2.41 |
 <!-- /table:vs-pp3 -->
 
 The full matrices for each model, the effect of each kernel, KV cache formats, scaling from one card to two, and quality
@@ -184,7 +184,7 @@ This table says what has been checked for version 0.1.0 and what has not.
 
 | Check | Status |
 |---|---|
-| The patch applied to upstream commit `c296851a7d` gives exactly the release tree | Verified: the tree hash matches `ac6a7c2b83b9` |
+| The patch applied to upstream commit `c296851a7d` gives exactly the release tree | Verified: the tree hash matches `b8d1702aa6fb`. The patch of tag `v0.1.0` gives `ac6a7c2b83b9`; the measurements were taken on that tree. The two differ only in comments, message strings and the spelling of identifiers, which were translated from Ukrainian on 21 Dec 2026; the code was compared token by token. The translated tree has not been run on the cards yet |
 | Install, start and stop scripts: logic, failure paths, safety rules | Verified by `tests/` with stubs, without GPUs. Since 2 Dec 2026 GitHub Actions runs them on every push and pull request |
 | Kernels and the server on real cards | Verified on 2 Dec 2026 by [`tests/gpu/`](tests/gpu/README.md) on a fresh install of 0.1.0, twice: kernels against float64 references, the kernel tests carried by the patch, all-reduce between two cards, and perplexity and long-context recall on Qwen3.8-27B. Numbers and limits: [tests/gpu/RESULTS.md](tests/gpu/RESULTS.md). Only this machine; the start needed NUMA binding, which `serve.sh` has done by itself since then (KI-40) |
 | Result tables match the measurement records | Verified: `python3 results/make_tables.py --check` |
@@ -197,7 +197,7 @@ This table says what has been checked for version 0.1.0 and what has not.
 | `scripts/kill-stuck-rank.sh --force` | Run on 5 Nov 2026 on a real GPU process with 1.2 GB of VRAM held with SIGSTOP: SIGKILL sent, driver check passed, no page faults. Not run on a rank stuck after a real fault. `serve.sh --kill-stuck`: tests with stubs only |
 | `constraints/rocm-7.2.txt` | Verified on 5 Nov 2026: `pip freeze` of a fresh install matches all 211 pins. The older environment behind the earlier records has many other versions, and Qwen3.8-27B gave the same table on both |
 
-The release tree differs from the parent used for the 6–7 Oct rows of Qwen3.6-35B-A3B only by removed diagnostic leftovers and
+The release tree differs from the parent used for the 6-7 Oct rows of Qwen3.6-35B-A3B only by removed diagnostic leftovers and
 changed default paths for diagnostic output.
 
 ## Tested hardware and models
@@ -226,10 +226,10 @@ at 119,444 tokens and 7 of 7 runs at 199,158 tokens; an agent task set with 4 cl
 | OS | Kubuntu 24.04 | Linux only. `scripts/doctor.sh` warns on anything else |
 | Kernel | 6.8, in-kernel amdgpu | ROCm is installed without DKMS |
 | ROCm | 7.2.4 | `hipcc` must stay installed: HIP kernels compile while the server runs |
-| Python | 3.12 | The installer accepts 3.10–3.14 with a warning |
+| Python | 3.12 | The installer accepts 3.10-3.14 with a warning |
 | Host memory | 128 GB | The installer warns below 32 GB. The real minimum has not been measured |
 | `/dev/shm` | see notes | The doctor warns below 8 GiB free. KV offload needs more |
-| Disk | see notes | The doctor warns below 40 GiB free. Downloads of weights take 8–25 GB per model, and the Qwen3.6 preset needs 50 GB because it keeps the download and the converted copy. PyTorch alone is a 6.2 GB download |
+| Disk | see notes | The doctor warns below 40 GiB free. Downloads of weights take 8-25 GB per model, and the Qwen3.6 preset needs 50 GB because it keeps the download and the converted copy. PyTorch alone is a 6.2 GB download |
 | Build | about 15 min | The whole `install.sh` on the reference machine, with the native part of vLLM. The venv takes 17 GB |
 | Network | needed for install | GitHub, PyPI, `download.pytorch.org`, Hugging Face |
 
@@ -299,7 +299,7 @@ Common options:
 is slower. For interactive agent work, measure your own workload.
 
 **During prompt processing the server sends nothing.** Set client timeouts longer than the longest prefill: a prompt of
-125,000 tokens takes 92–461 s depending on the model, and aborting a request during prefill while MTP is on can hang the
+125,000 tokens takes 92-461 s depending on the model, and aborting a request during prefill while MTP is on can hang the
 workers ([KI-9](docs/KNOWN_ISSUES.md)).
 
 ## Quantizations and context lengths
@@ -313,12 +313,12 @@ workers ([KI-9](docs/KNOWN_ISSUES.md)).
 | `lm_head` | fp16 or int8 (`VLLM_ROCM_LMHEAD_INT8=1`) | matrix-vector kernel at 89 % of the memory roofline | |
 | MoE experts | AWQ int4, compressed-tensors (`VLLM_ROCM_MOE_RDNA2=1`) | HIP | Used by the 35B and Gemma presets |
 | KV cache | int4 per token and head | HIP decode and prefill attention | Default, needed above 131,072 tokens |
-| KV cache | int8 per token and head | Triton | Holds fewer tokens, ×2.3–3 slower at 125,000 tokens |
+| KV cache | int8 per token and head | Triton | Holds fewer tokens, ×2.3-3 slower at 125,000 tokens |
 | Weights in `bfloat16` | not supported | | RDNA2 has no bf16 instructions: always `--dtype float16` (the scripts set it) |
 | GGUF | not in this release | | |
 
 Tested windows are listed [above](#tested-hardware-and-models). Larger windows depend on the free VRAM: a display on a
-compute card takes 0.35–0.69 GiB in the reference setup. The start message states the limit when the window does not fit.
+compute card takes 0.35-0.69 GiB in the reference setup. The start message states the limit when the window does not fit.
 
 ## Main limitations
 
@@ -336,7 +336,6 @@ compute card takes 0.35–0.69 GiB in the reference setup. The start message sta
 - **MTP can hang on a client abort during prefill.** Use long client timeouts or run without MTP.
 - **Keep the GPU order ascending.** `HIP_VISIBLE_DEVICES=1,0` hangs the first decode step.
 - **The server has no authentication.**
-- **Code comments in the patch are in Ukrainian,** as are the working notes in `docs/notes/`.
 
 The complete list is in [KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md), with workarounds and sources.
 

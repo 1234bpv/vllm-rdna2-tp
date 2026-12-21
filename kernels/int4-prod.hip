@@ -1,17 +1,17 @@
-// Ядро W4A4 у БОЙОВОМУ форматі vLLM: ваги asymmetric pack-quantized,
-// напівбайти БЕЗЗНАКОВІ (0..15), нульові точки на групу.
+// W4A4 kernel in the PRODUCTION format of vLLM: asymmetric pack-quantized weights,
+// UNSIGNED nibbles (0..15), zero points per group.
 //
-// Математика. Активація x = (a' - 8)*sa, де a' беззнакове 0..15.
-// Вага W = (q - zp)*sw. Тоді для групи:
+// Math. Activation x = (a' - 8)*sa, where a' is unsigned 0..15.
+// Weight W = (q - zp)*sw. Then for a group:
 //   S x*W = sa*sw*[ udot8(a', q) - zp*Sa' + (8*zp*G - 8*Sq) ]
-// Останній доданок залежить лише від (стовпець, група), тож рахується один раз
-// при завантаженні ваг. Sa' — сума a' по групі, рахується при квантуванні
-// активацій.
+// The last term depends only on (column, group), so it is computed once
+// when the weights are loaded. Sa' is the sum of a' over the group, computed when the
+// activations are quantized.
 //
-// ⚠️ Порядок напівбайтів усередині слова не має значення, доки він ОДНАКОВИЙ
-// в активаціях і вагах: добуток підсумовує всі вісім позицій. Тому
-// перемішування exllama, у якому лежать бойові ваги, переупаковувати НЕ треба
-// — досить пакувати активації так само.
+// ⚠️ The order of nibbles within a word does not matter as long as it is THE SAME
+// in activations and weights: the product sums all eight positions. So the
+// exllama shuffle of the production weights does NOT need repacking;
+// it is enough to pack the activations the same way.
 #include <hip/hip_runtime.h>
 #include <cstdio>
 #include <cstdlib>
@@ -25,13 +25,13 @@ typedef int int4v __attribute__((ext_vector_type(4)));
 
 template <int BM, int BN, int TM, int TN>
 __global__ __launch_bounds__(256) void gemm_prod(
-    const int* __restrict__ A,     // [M, K/8] беззнакові напівбайти a'
-    const int* __restrict__ B,     // [N, K/8] беззнакові напівбайти q
-    const float* __restrict__ SAp, // [M, NG] суми a' по групі
-    const float* __restrict__ Sw,  // [N, NG] масштаби ваг
-    const float* __restrict__ Zp,  // [N, NG] нульові точки
+    const int* __restrict__ A,     // [M, K/8] unsigned nibbles a'
+    const int* __restrict__ B,     // [N, K/8] unsigned nibbles q
+    const float* __restrict__ SAp, // [M, NG] sums of a' over the group
+    const float* __restrict__ Sw,  // [N, NG] weight scales
+    const float* __restrict__ Zp,  // [N, NG] zero points
     const float* __restrict__ Cst, // [N, NG] 8*zp*G - 8*Sq
-    const float* __restrict__ Sa,  // [M] масштаб активацій на рядок
+    const float* __restrict__ Sa,  // [M] activation scale per row
     float* __restrict__ C, int M, int N, int K) {
   const int K8 = K / 8, NG = K / GS;
   const int tid = threadIdx.x;
@@ -181,7 +181,7 @@ int main(int argc, char** argv) {
   int N = argc > 3 ? atoi(argv[3]) : 17408;
   int K8 = K / 8, NG = K / GS;
   hipDeviceProp_t p; (void)hipGetDeviceProperties(&p, 0);
-  printf("пристрій: %s   M=%d K=%d N=%d (бойовий формат: беззнакові напівбайти + нульові точки)\n",
+  printf("device: %s   M=%d K=%d N=%d (production format: unsigned nibbles + zero points)\n",
          p.name, M, K, N);
 
   std::vector<int> hA((long)M * K8), hB((long)N * K8);
@@ -196,7 +196,7 @@ int main(int argc, char** argv) {
       hSw[(long)n * NG + g] = 0.004f + (rand() % 50) * 1e-5f;
       hZp[(long)n * NG + g] = (float)(rand() % 16);
     }
-  // Похідні суми: Sa' по (рядок, група) і Sq по (стовпець, група).
+  // Derived sums: Sa' over (row, group) and Sq over (column, group).
   for (int m = 0; m < M; ++m)
     for (int g = 0; g < NG; ++g) {
       long s = 0;
@@ -235,7 +235,7 @@ int main(int argc, char** argv) {
     gemm_prod<128, 64, 8, 4><<<grd, blk>>>(dA, dB, dSAp, dSw, dZp, dCst, dSa, dC, M, N, K);
   hipEventRecord(e1); hipEventSynchronize(e1);
   float ms = 0; hipEventElapsedTime(&ms, e0, e1); ms /= 20;
-  printf("  ядро бойового формату: %7.3f мс  %6.2f ТОпс\n", ms,
+  printf("  production format kernel: %7.3f ms  %6.2f TOPS\n", ms,
          2.0 * M * N * K / (ms / 1e3) / 1e12);
 
   std::vector<float> hC((long)M * N);
@@ -258,9 +258,9 @@ int main(int argc, char** argv) {
     double got = hC[(long)m * N + n];
     if (fabs(got - ref) / (fabs(ref) + 1e-3) > 1e-4) {
       ++bad;
-      printf("  РОЗБІЖНІСТЬ m=%d n=%d: %.5f проти %.5f\n", m, n, got, ref);
+      printf("  MISMATCH m=%d n=%d: %.5f vs %.5f\n", m, n, got, ref);
     }
   }
-  printf("  правильність: %s\n", bad ? "ПОМИЛКА" : "збігається з прямим рахунком");
+  printf("  correctness: %s\n", bad ? "ERROR" : "matches direct computation");
   return bad ? 1 : 0;
 }

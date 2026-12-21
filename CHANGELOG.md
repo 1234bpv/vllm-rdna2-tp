@@ -7,9 +7,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 
 - GitHub Actions workflow `tests.yml`: the tests of the release tools (`tests/`, no GPU) run on every push and pull request.
-- GPU checks in `tests/gpu/`, run by hand on real gfx1030 cards with one command: the standalone kernels, the kernels of the patch against float64 references at production shapes (fused Gated DeltaNet decode, int4 decode attention, W4A16 and W4A8 linear layers, `lm_head`, MoE), the pytest files carried by the patch, all-reduce through host memory between two cards, and a running server (smoke test, long-context recall, perplexity of two fixed texts). Hosts without the cards skip them with the reason. The recorded runs of 2 Dec 2026 are in `tests/gpu/RESULTS.md`.
+- GPU checks in `tests/gpu/`, run by hand on real gfx1030 cards with one command: the standalone kernels, the kernels of the patch against float64 references at production shapes (fused Gated DeltaNet decode, int4 decode attention, W4A16 and W4A8 linear layers, `lm_head`, MoE), the pytest files carried by the patch, all-reduce through host memory between two cards, and a running server (smoke test, long-context recall, perplexity of a fixed English text). Hosts without the cards skip them with the reason. The recorded runs of 2 Dec 2026 are in `tests/gpu/RESULTS.md`.
 
 - `serve.sh --numa auto|off|N`: on a host with several NUMA nodes the server is started under `numactl --cpunodebind=N --preferred=N` on the node of the cards (default `auto`). It needs `numactl`; without it, or when the cards are on different nodes, `serve.sh` warns and starts unbound.
+
+### Changed
+
+- The patch, the copies in `src/` and the working notes in `docs/notes/` are in English. In the code of the patch, comments, message strings and the spelling of 47 identifiers that contained Cyrillic letters changed. The numbers in the notes are unchanged; long dashes and arrows became ASCII.
+- `results/make_tables.py` prints `-` instead of a long dash in empty table cells.
+- `docs/RELATED_WORK.md` covers papers and engines next to the public projects. `docs/ARCHITECTURE.md` names the cause of the MTP divergence: the PyTorch generator on HIP splits the sequence by the number of compute units, so different cards draw different values from the same seed.
+- The messages and comments of the standalone kernels in `kernels/` are in English; the GPU test that reads the verdicts matches the new strings. The error texts in `results/kv-concurrency.jsonl` are translated; keys and numbers are unchanged.
+- The prompts in `bench/needle.py`, `bench/compat-prompts.py` and `bench/moe-speed2.py` are in English. The measurements in `results/` were taken with the earlier Ukrainian prompts, and the length in tokens is now different. The `needle_hits` limit of the GPU server check has to be confirmed again on the cards, and `--ctx` in that check adjusted: it counts characters, and the English filler probably gives fewer tokens than the 11,636 of the recorded run.
+
+### Removed
+
+- The Ukrainian perplexity text `tests/gpu/data/ppl-uk.txt`, its test and the limit `ppl_uk`. The English text `ppl-en.txt` and its limit are unchanged.
 
 ### Fixed
 

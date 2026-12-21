@@ -1,684 +1,684 @@
-# Розкладка конвеєра int4/W4A8: де насправді витрачається час
+# Breakdown of the int4/W4A8 pipeline: where the time actually goes
 
-Дослідження 31.08.2026. Мета — розібрати обробку промпта й генерацію на
-окремі стадії, змірити кожну і назвати те, що варто прискорювати.
+Study dated 31.08.2026. The goal is to break prompt processing and generation down into separate
+stages, measure each one, and name what is worth speeding up.
 
-## 1. Прилади й застереження
+## 1. Instruments and caveats
 
-Задачу навмисне міряли **трьома незалежними приладами**, бо кожен бачить лише
-свій рівень і жоден сам по собі не дає повної картини.
+The problem was measured deliberately with **three independent instruments**, because each one sees only
+its own level, and none of them alone gives the full picture.
 
-| Прилад | Що бачить | Файл |
+| Instrument | What it sees | File |
 |---|---|---|
-| Наскрізний профіль за ядрами | час КОЖНОГО ядра на справжньому прогоні моделі | `~/vllm-bench/profil9b.py`, звід `layer-breakdown.py` |
-| Розкладка стадій усередині ядра | ціна окремих стадій усередині `_attn_packed` | `~/vllm-bench/stage-probe.py` |
-| Розбір машинного коду | склад інструкцій, регістри, вилив | `~/vllm-bench/isa.py` |
-| Перебір параметрів запуску | варпи, тайл, BLOCK_M, сегменти | `~/vllm-bench/warps-tile.py`, `attnbench.py` |
+| End-to-end profile by kernels | time of EACH kernel in a real model run | `~/vllm-bench/profil9b.py`, summary `layer-breakdown.py` |
+| Stage breakdown inside the kernel | cost of individual stages inside `_attn_packed` | `~/vllm-bench/stage-probe.py` |
+| Machine code analysis | instruction mix, registers, register spilling | `~/vllm-bench/isa.py` |
+| Sweep of launch parameters | warps, tile, BLOCK_M, segments | `~/vllm-bench/warps-tile.py`, `attnbench.py` |
 
-**Стенд:** Qwen3.5-9B q4 (GGUF), одна карта RX 6800, TP=1, вікно 40960, кеш
-префіксів вимкнено, `enforce_eager=True`.
+**Test machine:** Qwen3.5-9B q4 (GGUF), one RX 6800 card, TP=1, context window 40960, prefix
+cache disabled, `enforce_eager=True`.
 
-Три застереження, без яких числа можна прочитати хибно.
+Three caveats without which the numbers can be misread.
 
-1. **`enforce_eager` завищує абсолютний час декоду**, бо кожне ядро
-   запускається окремо замість одного захопленого графа. Але власний час
-   КОЖНОГО ядра від способу запуску не залежить, тож частки лишаються чесними.
-   Саме тому нижче всюди подано і частки, і абсолютні числа.
-2. **Лінійний шлях у стенда й у бойової моделі ОДНАКОВИЙ** — обидві GGUF,
-   обидві йдуть ядрами `mul_mat_q*` з llama.cpp плюс подекуди розпакуванням у
-   буфер із hipBLASLt. ⚠️ Спершу я записав тут протилежне («у бойовій AWQ і
-   власний шлях форку») — це була помилка: власний шлях форку
-   (`rdna_hybrid_w4a16.py`) обслуговує AWQ і GPTQ, а не GGUF, і бойовий юніт
-   подає саме `Qwen3.8-27B-UD-Q4_K_XL.gguf`. Отже висновки переносяться на
-   27B і щодо уваги, і щодо лінійних шарів — з поправкою на її власні форми.
-3. **Розкладка стадій вимиканням** має відому пастку: прибравши обчислення,
-   можна разом із ним прибрати й завантаження даних, які компілятор визнає
-   зайвими. Тому там, де це небезпечно, ціну міряли навпаки — **нарощенням**:
-   у ядро додавали ще пару таких самих множень і ділили різницю навпіл.
-   Такий вимір неможливо зіпсувати усуненням мертвого коду.
+1. **`enforce_eager` inflates the absolute decode time**, because each kernel
+   is launched separately instead of as one captured graph. But the time of
+   EACH kernel does not depend on the launch method, so the shares remain honest.
+   That is why both shares and absolute numbers are given everywhere below.
+2. **The linear path of the test machine and of the production model is IDENTICAL** - both GGUF,
+   both use the `mul_mat_q*` kernels from llama.cpp, plus occasional unpacking into a
+   buffer via hipBLASLt. ⚠️ At first I wrote the opposite here ("in production, AWQ and
+   the fork's own path"): that was an error. The fork's own path
+   (`rdna_hybrid_w4a16.py`) serves AWQ and GPTQ, not GGUF, and the production unit
+   runs exactly `Qwen3.8-27B-UD-Q4_K_XL.gguf`. Hence the conclusions carry over to
+   27B for both attention and linear layers, with a correction for its own matrix shapes.
+3. **Stage breakdown by disabling** has a known trap: when the computation is removed,
+   the data loads that the compiler deems superfluous can be removed along with it.
+   Hence, where that is risky, the cost was measured the other way round, by **adding**:
+   a pair of identical multiplications was added to the kernel and the difference halved.
+   Such a measurement cannot be spoiled by eliminating dead code.
 
-## 2. Наскрізна розкладка
+## 2. End-to-end breakdown
 
-### 2.1. Префіл 32768 токенів
+### 2.1. Prefill of 32768 tokens
 
-| категорія | int4-кеш, мс | частка | int8-кеш, мс | частка |
+| category | int4 KV cache, ms | share | int8 KV cache, ms | share |
 |---|---:|---:|---:|---:|
-| лінійні шари | 35 161 | 60,4% | 35 073 | 48,2% |
-| **увага** | **16 867** | **29,0%** | **31 639** | **43,4%** |
-| Gated DeltaNet | 4 214 | 7,2% | 4 215 | 5,8% |
-| дрібні операції torch | 1 441 | 2,5% | 1 407 | 1,9% |
-| копіювання | 313 | 0,5% | 309 | 0,4% |
-| активації | 173 | 0,3% | 175 | 0,2% |
-| запис KV-кешу | 11 | 0,02% | 0,5 | 0,001% |
-| mRoPE | 4 | 0,01% | 4 | 0,01% |
-| **усього** | **58 184** | | **72 823** | |
+| linear layers | 35 161 | 60.4% | 35 073 | 48.2% |
+| **attention** | **16 867** | **29.0%** | **31 639** | **43.4%** |
+| Gated DeltaNet | 4 214 | 7.2% | 4 215 | 5.8% |
+| small torch operations | 1 441 | 2.5% | 1 407 | 1.9% |
+| copying | 313 | 0.5% | 309 | 0.4% |
+| activations | 173 | 0.3% | 175 | 0.2% |
+| KV cache writes | 11 | 0.02% | 0.5 | 0.001% |
+| mRoPE | 4 | 0.01% | 4 | 0.01% |
+| **total** | **58 184** | | **72 823** | |
 
-Лінійні шари збіглися з точністю до 0,3% (35 161 проти 35 073) — це контроль
-приладу: єдине, що змінювалося, справді формат кешу.
+The linear layers agree to within 0.3% (35 161 against 35 073). This is a control
+of the instrument: the only thing that changed was indeed the cache format.
 
-**Увага при 4 бітах удвічі дешевша, ніж при 8** (16,9 проти 31,6 с). Запис у
-кеш не коштує нічого — 11 мс на 32 тисячі токенів, тобто 0,02%.
+**Attention at 4 bits is twice as cheap as at 8** (16.9 against 31.6 s). Writing to the
+cache costs practically nothing: 11 ms for 32 thousand tokens, that is 0.02%.
 
-### 2.2. Один крок декоду
+### 2.2. One decode step
 
-| категорія | контекст 32 тис., мс | частка | контекст 64, мс |
+| category | context 32 thousand, ms | share | context 64, ms |
 |---|---:|---:|---:|
-| лінійні шари | 12,51 | 45,4% | 15,06 |
-| **увага** | **8,92** | **32,4%** | 0,43 |
-| дрібні операції torch | 5,29 | 19,2% | 5,25 |
-| копіювання | 0,46 | 1,7% | 0,44 |
-| Gated DeltaNet | 0,51 | 1,9% | 0,51 |
-| активації | 0,33 | 1,2% | 0,17 |
-| запис KV-кешу | 0,07 | 0,2% | 0,06 |
-| **усього** | **27,5** | | **21,9** |
+| linear layers | 12.51 | 45.4% | 15.06 |
+| **attention** | **8.92** | **32.4%** | 0.43 |
+| small torch operations | 5.29 | 19.2% | 5.25 |
+| copying | 0.46 | 1.7% | 0.44 |
+| Gated DeltaNet | 0.51 | 1.9% | 0.51 |
+| activations | 0.33 | 1.2% | 0.17 |
+| KV cache writes | 0.07 | 0.2% | 0.06 |
+| **total** | **27.5** | | **21.9** |
 
-З 8,92 мс уваги 8,55 припадає на саме ядро (`_attn_packed`, 8 запусків — по
-одному на шар повної уваги) і 0,38 мс на зведення сегментів softmax.
+Of the 8.92 ms of attention, 8.55 ms falls on the kernel itself (`_attn_packed`, 8 launches, one
+per full-attention layer) and 0.38 ms on the reduction of the softmax segments.
 
-При 8-бітному кеші увага коштує 12,25 мс, тобто **4-бітний кеш і на декоді
-на 27% дешевший** — при вдвічі меншому обсязі.
+With an 8-bit cache, attention costs 12.25 ms, so **the 4-bit cache is also
+27% cheaper in decode**, even at half the volume.
 
-### 2.3. Головний висновок: дві частини кроку впираються в РІЗНІ межі
+### 2.3. Main conclusion: the two parts of the step run into DIFFERENT limits
 
-За крок декоду модель зчитує **5,383 ГБ** ваг (4,549 ГБ шарів плюс 0,834 ГБ
-вихідної матриці; вкладення на декоді не читається). Заміряні 12,51 мс на
-лінійні шари дають **430,6 ГБ/с — 84% від піку 512 ГБ/с**.
+Per decode step, the model reads **5.383 GB** of weights (4.549 GB of layers plus 0.834 GB of the
+output matrix; the input embedding is not read during decode). The measured 12.51 ms for the
+linear layers gives **430.6 GB/s, 84% of the 512 GB/s peak**.
 
-Ядро уваги за ті самі 8,92 мс зчитує 268 МБ кешу (8 шарів × 4 голови KV ×
-32768 × 256 × 0,5 Б × 2), тобто **30 ГБ/с — 5,9% піку**.
+The attention kernel reads 268 MB of cache in the same 8.92 ms (8 layers × 4 KV heads ×
+32768 × 256 × 0.5 B × 2), that is **30 GB/s, 5.9% of peak**.
 
-> Лінійні шари на декоді прискорювати нічим: вони вже майже впираються в
-> смугу пам'яті, і єдиний спосіб — зменшити самі ваги. **Увесь запас
-> швидкості декоду лежить в ядрі уваги та в дрібних операціях навколо.**
-> На префілі картина обернена: там панують лінійні шари (60%), і вони
-> обмежені обчисленнями, а не пам'яттю.
+> In decode there is nothing to speed up in the linear layers: they are already almost at the
+> memory bandwidth limit, and the only way is to shrink the weights themselves. **All the headroom
+> for decode speed lies in the attention kernel and in the small operations around it.**
+> Prefill is the reverse: there the linear layers dominate (60%), and they are
+> compute-bound, not memory-bound.
 
-## 3. Що всередині ядра уваги
+## 3. What is inside the attention kernel
 
-### 3.1. Склад машинного коду
+### 3.1. Composition of the machine code
 
-Скомпільований код (`~/.triton/cache`, ядра саме з цього прогону):
+Compiled code (`~/.triton/cache`, the kernels from exactly this run):
 
-| | ядро префілу (BLOCK_M 32, тайл 32) | ядро декоду (16, 16) |
+| | prefill kernel (BLOCK_M 32, tile 32) | decode kernel (16, 16) |
 |---|---:|---:|
-| інструкцій усього | 7 517 | 2 904 |
-| векторних регістрів | 256 (стеля) | 256 (стеля) |
-| **вилито регістрів** | **380** | 47 |
-| інструкцій у циклі по тайлах | 3 840 | 1 446 |
-| з них матричні множення | 1 536 (**40,0%**) | 384 (**26,6%**) |
-| з них вилив регістрів | 186 (4,8%) | 16 (1,1%) |
-| з них справжні звертання до пам'яті | 377 (9,8%) | 67 (4,6%) |
-| з них зсуви й маски (нібли) | 266 (6,9%) | 38 (2,6%) |
-| з них очікування й бар'єри | 302 (7,9%) | 137 (9,5%) |
+| instructions in total | 7 517 | 2 904 |
+| vector registers | 256 (ceiling) | 256 (ceiling) |
+| **registers spilled** | **380** | 47 |
+| instructions in the tile loop | 3 840 | 1 446 |
+| of which matrix multiplications | 1 536 (**40.0%**) | 384 (**26.6%**) |
+| of which register spilling | 186 (4.8%) | 16 (1.1%) |
+| of which real memory accesses | 377 (9.8%) | 67 (4.6%) |
+| of which shifts and masks (nibbles) | 266 (6.9%) | 38 (2.6%) |
+| of which waits and barriers | 302 (7.9%) | 137 (9.5%) |
 
-Обидва ядра стоять на апаратній стелі 256 векторних регістрів. Головна
-причина — акумулятори `acc_s0` і `acc_s1`: два масиви [BLOCK_M, 128] у fp32,
-тобто при BLOCK_M = 32 це 64 регістри на доріжку, чверть усього файлу.
+Both kernels sit at the hardware ceiling of 256 vector registers. The main
+cause is the accumulators `acc_s0` and `acc_s1`: two [BLOCK_M, 128] arrays in fp32,
+that is, at BLOCK_M = 32, 64 registers per lane, a quarter of the whole register file.
 
-Окремо варто відзначити спосіб читання ключів. У циклі префілу на кожну
-ітерацію припадає **64 однобайтові завантаження** (`buffer_load_ubyte`) і
-стільки ж однобайтових записів у локальну пам'ять (`ds_write_b8`) — це
-транспонування тайла K, яке компілятор змушений робити побайтово, бо K
-читається як [канали, токени], а в пам'яті суцільні саме канали.
+It is worth noting separately how the keys are read. In the prefill loop, each
+iteration involves **64 single-byte loads** (`buffer_load_ubyte`) and
+as many single-byte writes to local memory (`ds_write_b8`): this is a transpose of the K tile,
+which the compiler is forced to do byte by byte, because K is read as [channels, tokens], while in memory
+the contiguous dimension is the channels.
 
-### 3.2. Ціна окремих стадій
+### 3.2. Cost of individual stages
 
-Вимиканням (від'ємні числа) і нарощенням (додатні):
+Disabling (negative numbers) and adding (positive numbers):
 
-| стадія | декод, seq 32 тис. | префіл, 4096×4096 |
+| stage | decode, seq 32 thousand | prefill, 4096×4096 |
 |---|---:|---:|
-| **розпакування ніблів K і V** | **−17,2%** | **−15,3%** |
-| поправка на нуль-точку V | −4,9% | −9,6% |
-| масштабування акумуляторів на α | замір недійсний | −6,6% |
-| суцільна розкладка ніблів | −0,5% | −4,0% |
-| маска причинності | −0,3% | −3,6% |
-| поправка нуль-точки в Q·K | замір недійсний | −3,0% |
-| бітове видобування масштабів | +0,7% | −2,1% |
-| обидва добутки Q·K (гранично) | +10,7% | +57,1% |
-| обидва добутки P·V (гранично) | +4,1% | +50,0% |
+| **unpacking of the K and V nibbles** | **−17.2%** | **−15.3%** |
+| zero-point correction for V | −4.9% | −9.6% |
+| scaling of the accumulators by α | measurement invalid | −6.6% |
+| contiguous layout of the nibbles | −0.5% | −4.0% |
+| causal mask | −0.3% | −3.6% |
+| zero-point correction in Q·K | measurement invalid | −3.0% |
+| bitwise extraction of the scales | +0.7% | −2.1% |
+| both Q·K products (upper bound) | +10.7% | +57.1% |
+| both P·V products (upper bound) | +4.1% | +50.0% |
 
-Три речі, які варто прочитати уважно.
+Three points worth reading carefully.
 
-**Найдорожча стадія — не множення, а розпакування ніблів.** 17% часу ядра
-декоду і 15% ядра префілу йде на те, щоб перетворити пів-байти на числа.
+**The most expensive stage is not the multiplication but the unpacking of the nibbles.** 17% of the
+decode kernel's time and 15% of the prefill kernel go to turning half-bytes into numbers.
 
-**Гранична ціна доданих множень на префілі перевищує 100% (57 + 50).** Це
-неможливо, якби стадії були незалежні, і саме тому це — доказ: ядро впирається
-в РЕГІСТРИ, а не в обчислювальну здатність. Кожне додане живе значення
-витісняє інші в пам'ять. Отже числа 57% і 50% — верхня межа, а не частка.
+**The upper-bound cost of the added multiplications in prefill exceeds 100% (57 + 50).** This is
+impossible if the stages were independent, and that is exactly why it is evidence: the kernel is bound
+by REGISTERS, not by compute capability. Each added live value
+pushes others out to memory. Hence the 57% and 50% figures are an upper bound, not a share.
 
-**Два заміри на декоді недійсні** (позначено): заміна прибраного обчислення
-містила `tl.sum`, а це міжсмугове зведення, дорожче за прибране. Помилку
-стенда видно з того, що прибирання роботи «сповільнило» ядро на 5–6%.
+**Two decode measurements are invalid** (marked): the replacement for the removed computation
+contained `tl.sum`, which is a cross-lane reduction, costlier than what was removed. The error
+of the test machine is visible from the fact that removing work "slowed" the kernel by 5-6%.
 
-### 3.3. Перебір параметрів запуску
+### 3.3. Sweep of launch parameters
 
-| зміна | префіл | декод |
+| change | prefill | decode |
 |---|---:|---:|
-| 8 варпів замість 4 | +9,7% | +48,0% |
-| **тайл ключів 16 замість 32** | **−7,4% / −7,9% / −9,0%** | +3,2% |
-| BLOCK_M 16 замість 32 | +9,6% | — |
-| **BLOCK_M 8 замість 16 (голів на KV = 8)** | — | **−18,9% / −23,2%** |
-| сегментів softmax 128 замість 256 | — | −2,1% при 32 тис., +5,5% при 128 тис. |
+| 8 warps instead of 4 | +9.7% | +48.0% |
+| **key tile 16 instead of 32** | **−7.4% / −7.9% / −9.0%** | +3.2% |
+| BLOCK_M 16 instead of 32 | +9.6% | - |
+| **BLOCK_M 8 instead of 16 (heads per KV = 8)** | - | **−18.9% / −23.2%** |
+| softmax segments 128 instead of 256 | - | −2.1% at 32 thousand, +5.5% at 128 thousand |
 
-Три значення для тайла — при довжинах 4096, 8192 і 16384: **виграш росте з
-довжиною промпта**, тобто саме там, де він найпотрібніший.
+Three values for the tile, at lengths 4096, 8192 and 16384: **the gain grows with the
+prompt length**, that is, exactly where it is most needed.
 
-Гіпотезу «розкласти тиск на регістри між більшою кількістю варпів»
-**спростовано**: 8 варпів гірші скрізь, а на декоді гірші півтора раза.
+The hypothesis "spread the register pressure over more warps"
+**is refuted**: 8 warps are worse everywhere, and in decode they are one and a half times worse.
 
-Правило вибору числа сегментів (`clamp(вікно/128, 64, 256)`) виявилося майже
-оптимальним: при 131072 найкращі саме 256, при 32768 програш 2%. Для форм
-бойової 27B (12 голів запиту / 2 KV) перевірено окремо — 256 теж найкраще,
-512 і 1024 гірші півтора-два рази.
+The rule for choosing the number of segments (`clamp(window/128, 64, 256)`) turned out to be nearly
+optimal: at 131072 the best is exactly 256, at 32768 the loss is 2%. For the shapes of the
+production 27B (12 query heads / 2 KV) it was checked separately: 256 is also the best there,
+while 512 and 1024 are one and a half to two times worse.
 
-### 3.4. BLOCK_M на декоді: половина рядків працює намарно
+### 3.4. BLOCK_M at decode: half of the rows work in vain
 
-При BLOCK_M = 16 і восьми головах запиту на одну голову KV робоча група
-охоплює BLOCK_Q = 2 позиції запиту. На декоді позиція лише одна, тож **рівно
-половина рядків блока замаскована й рахується намарно**. Якщо взяти
-BLOCK_M = 8, тобто рівно стільки, скільки голів на одну голову KV, зайвих
-рядків не лишається:
+At BLOCK_M = 16 and eight query heads per KV head, the workgroup
+covers BLOCK_Q = 2 query positions. At decode there is only one position, so **exactly
+half of the block's rows are masked and computed in vain**. If one takes
+BLOCK_M = 8, that is, exactly as many as there are heads per KV head, no excess
+rows remain:
 
-| форма | BLOCK_M 16 | BLOCK_M 8 | зміна |
+| shape | BLOCK_M 16 | BLOCK_M 8 | change |
 |---|---:|---:|---:|
-| 9B TP=1 (32/4), контекст 32 тис. | 0,913 мс | 0,747 мс | **−18,9%** |
-| 9B TP=1 (32/4), контекст 128 тис. | 3,044 мс | 2,339 мс | **−23,2%** |
-| 27B TP=2 (12/2), контекст 32 тис. | 0,743 мс | 0,748 мс | +0,7% |
-| 9B TP=2 (16/2), контекст 32 тис. | 0,760 мс | 0,763 мс | +0,4% |
+| 9B TP=1 (32/4), context 32 thousand | 0.913 ms | 0.747 ms | **−18.9%** |
+| 9B TP=1 (32/4), context 128 thousand | 3.044 ms | 2.339 ms | **−23.2%** |
+| 27B TP=2 (12/2), context 32 thousand | 0.743 ms | 0.748 ms | +0.7% |
+| 9B TP=2 (16/2), context 32 thousand | 0.760 ms | 0.763 ms | +0.4% |
 
-Вихід при цьому **збігається побітово** (найбільше розходження 0,0), тож зміна
-безпечна.
+The output at the same time **is bit-identical** (the largest difference is 0.0), so the change
+is safe.
 
-⚠️ Але виграш дає лише перша форма, і це не суперечність. При двох головах KV
-сітка вдвічі вужча (2 × 256 сегментів = 512 робочих груп проти 1024), і ядро
-впирається вже не в обсяг роботи, а в затримки пам'яті: зменшувати роботу на
-групу немає сенсу, якщо груп і так замало, щоб зайняти 72 обчислювальні
-пристрої. **Для бойової 27B при TP=2 ця зміна не дає нічого**, для стенда 9B
-на одній карті — майже чверть часу ядра.
+⚠️ But only the first shape gains, and this is not a contradiction. With two KV heads
+the grid is twice as narrow (2 × 256 segments = 512 workgroups against 1024), and the kernel
+is bound no longer by the amount of work but by memory latency: reducing the work per
+group makes no sense if there are already too few groups to occupy 72 compute
+units. **For the production 27B at TP=2 this change gives nothing**, whereas for the 9B
+test machine on one card it is almost a quarter of the kernel time.
 
-## 4. Втрати поза ядром уваги
+## 4. Losses outside the attention kernel
 
-### 4.1. Копіювання ваг на кожному проході — 1,33 мс на крок
+### 4.1. Copying the weights on every pass - 1.33 ms per step
 
-`vllm_gguf_plugin/quantization/linear.py:256`: коли шарди q, k і v мають різні
-типи квантування, шар іде поштучним шляхом, і кожен шард береться як
-`qweight[start:end, :offset].contiguous()`, тобто **повністю копіюється на
-кожен виклик**. У Qwen3.5-9B UD-Q4_K_XL так квантовано всі 8 шарів повної
-уваги: шість q4_K [8192, 2304] і два q5_K [8192, 2816], разом ~318 МБ за
-прохід.
+`vllm_gguf_plugin/quantization/linear.py:256`: when the shards q, k and v have different quantization types,
+the layer takes the piecewise path, and each shard is taken as
+`qweight[start:end, :offset].contiguous()`, that is, **fully copied on each
+call**. In Qwen3.5-9B UD-Q4_K_XL this is how all 8 full-attention layers are quantized:
+six q4_K [8192, 2304] and two q5_K [8192, 2816], ~318 MB in total per
+pass.
 
-Ціна за профілем: 1,33 мс на крок декоду (близько 6% кроку) і ~1,15 мс на
-кожен шматок префілу. Ваги не змінюються, тож копію досить зробити один раз
-при завантаженні.
+By the profile, the cost is 1.33 ms per decode step (about 6% of the step) and ~1.15 ms per
+prefill chunk. The weights do not change, so it is enough to make the copy once
+at load time.
 
-⚠️ **Наскрізний замір 31.08 цієї оцінки НЕ підтвердив** — див. §8.6. Кеш
-справді вмикається (8 шарів, 24 шарди, 99 МіБ на ранг), але дає ~1% декоду й
-нічого на префілі. Обсяг копій тут теж завищено: 318 МБ пораховано без поділу
-між картами, справжні 99 МіБ на ранг.
+⚠️ **The end-to-end measurement of 31.08 did NOT confirm this estimate** - see §8.6. The cache
+is indeed enabled (8 layers, 24 shards, 99 MiB per rank), but it gives ~1% of decode and
+nothing on prefill. The copy volume was also overstated here: 318 MB was counted without division
+across the cards; the true figure is 99 MiB per rank.
 
-⚠️ **Бойової 27B це стосується так само, і навіть більше.** У
-`Qwen3.8-27B-UD-Q4_K_XL.gguf` РІЗНІ типи квантування мають усі **17 з 17**
-шарів із роздільними q/k/v, тобто кожен із них іде повільним шляхом. Разом це
-835 МБ на прохід, тобто 417 МБ на карту при TP=2 — близько **1,85 мс на крок
-декоду** (при смузі 450 ГБ/с на читання й запис). При заміряних 33,6 ток/с
-(29,8 мс на крок) це **6% кожного згенерованого токена**, і стільки ж на
-кожному шматку префілу.
+⚠️ **This applies to the production 27B in the same way, and even more so.** In
+`Qwen3.8-27B-UD-Q4_K_XL.gguf` the DIFFERENT quantization types apply to all **17 of 17**
+layers with separate q/k/v, that is, each of them goes down the slow path. Together this is
+835 MB per pass, that is 417 MB per card at TP=2 - about **1.85 ms per step
+of decode** (at 450 GB/s of read and write bandwidth). At the measured 33.6 tokens/s
+(29.8 ms per step) this is **6% of every generated token**, and the same amount on
+each chunk of prefill.
 
-### 4.2. Нормування розкладене на окремі операції torch
+### 4.2. Normalization split into separate torch operations
 
-⚠️ **Артефакт профілювання, див. §8.8:** так воно виглядає лише під
-`enforce_eager=True`. У сервері inductor зливає ці операції в одне
-ядро, тож робити тут нічого не треба.
+⚠️ **A profiling artifact, see §8.8:** it looks like this only under
+`enforce_eager=True`. In the server, inductor fuses these operations into one
+kernel, so nothing needs to be done here.
 
-`aten::mean`, `pow`, `rsqrt`, `mul`, `add` — по 81 виклику на крок, разом
-близько 1,3 мс. Це RMSNorm, який не пішов злитим ядром. Частину цього при
-захопленні графів приховає планувальник, але сама робота лишається.
+`aten::mean`, `pow`, `rsqrt`, `mul`, `add` - 81 calls each per step, in total
+about 1.3 ms. This is RMSNorm, which was not fused into one kernel. Part of this will be hidden
+by the scheduler during graph capture, but the work itself remains.
 
-### 4.3. Перетворення Адамара — 0,28 мс на крок (1%)
+### 4.3. Hadamard transform - 0.28 ms per step (1%)
 
-Чотири матричні множення на шар повної уваги (пряме для q, k, v і зворотне
-для виходу), 32 запуски за крок. Після зрощення знаків, матриці й нормування
-в одну матрицю це вже дешево і оптимізувати тут нічого.
+Four matrix multiplications per full-attention layer (forward for q, k, v and inverse
+for the output), 32 launches per step. After folding the signs, the matrix and the normalization
+into one matrix, this is already cheap, and there is nothing to speed up here.
 
-### 4.4. Запис у кеш — 0,07 мс на крок, 11 мс на 32 тисячі токенів
+### 4.4. Cache writes - 0.07 ms per step, 11 ms per 32 thousand tokens
 
-Ядро запису — єдине в конвеєрі, що не має ані виливу регістрів, ані проблем
-із зайнятістю. Оптимізувати нічого.
+The write kernel is the only one in the pipeline that has neither register spilling nor
+occupancy problems. There is nothing to speed up.
 
-## 5. Перевірені гіпотези, які НЕ підтвердилися
+## 5. Hypotheses checked that were NOT confirmed
 
-1. **«Обгортка GDN запускає ~1650 дрібних ядер на крок».** Заміряно: увесь
-   шлях GDN на декоді — 72 запуски і 0,51 мс (1,9% кроку). Число 1650
-   стосувалося незлитого шляху PyTorch і до нинішнього коду не має стосунку.
-2. **«Більше варпів зніме тиск на регістри».** Гірше скрізь (див. 3.3).
-3. **«Суцільна розкладка ніблів дасть багато».** Дає 4% на префілі й 0,5% на
-   декоді — вдесятеро менше, ніж очікувалося за кількістю однобайтових
-   звертань.
-4. **«Вилив регістрів з'їдає до 44% циклу»** (припущення з розбору підагента).
-   Власна перевірка: 4,8% у циклі префілу і 1,1% у циклі декоду. Вилив
-   зосереджений у пролозі, а не в гарячому циклі.
-5. **«Перечитування кешу — вузьке місце префілу».** Спростовано ще 30.08:
-   збільшення BLOCK_M удвічі скорочує трафік удвічі, але 8-бітному ядру не
-   дає нічого — читання поглинає кеш Infinity на 128 МіБ.
+1. **"The GDN wrapper launches ~1650 small kernels per step."** Measured: the whole
+   GDN path in decode is 72 launches and 0.51 ms (1.9% of the step). The number 1650
+   referred to the unfused PyTorch path and has nothing to do with the current code.
+2. **"More warps will relieve the register pressure."** Worse everywhere (see 3.3).
+3. **"A contiguous layout of the nibbles will give a lot."** It gives 4% on prefill and 0.5% on
+   decode, ten times less than expected from the number of single-byte
+   accesses.
+4. **"Register spilling eats up to 44% of the loop"** (an assumption from a subagent's analysis).
+   Own check: 4.8% in the prefill loop and 1.1% in the decode loop. The spilling
+   is concentrated in the prologue, not in the hot loop.
+5. **"Re-reading the cache is the bottleneck of prefill."** Refuted already on 30.08:
+   doubling BLOCK_M halves the traffic, but for the 8-bit kernel this gives nothing: the reads
+   are absorbed by the Infinity Cache of 128 MiB.
 
-## 6. Що робити: черга робіт
+## 6. What to do: work queue
 
-⚠️ Розділ подано в тому вигляді, у якому його склали ДО реалізації —
-як зафіксований прогноз. Що з нього справдилося, а що ні, — у §8.
-Найбільше розійшлися пункти 3 (обіцяно 6%, вийшло ~1%) і 5 (обіцяно
-прискорення, вийшло сповільнення).
+⚠️ The section is given in the form in which it was written BEFORE the implementation,
+as a fixed forecast. What came true and what did not is in §8.
+The largest discrepancies are in items 3 (6% promised, ~1% obtained) and 5 (a speed-up promised,
+a slow-down obtained).
 
-Впорядковано за відношенням очікуваного виграшу до ризику.
+Ordered by the ratio of expected gain to risk.
 
-| № | Що зробити | Виграш | Ризик | Обсяг |
+| № | What to do | Gain | Risk | Scope |
 |---|---|---|---|---|
-| 1 | Тайл ключів 16 на префілі (`_get_tile_size`) | **−8…−9% ядра уваги** | нульовий | один рядок |
-| 2 | Поправку на нуль-точку V винести з циклу в епілог | −9,6% префіл, −4,9% декод | середній (математика з α) | ~15 рядків |
-| 3 | Кешувати суцільні шарди ваг у плагіні GGUF | **−6% кроку декоду і на стенді, і в бойовій 27B** | нульовий | ~10 рядків |
-| 4 | BLOCK_M = голів на KV, коли токен запиту один | −19…−23% декоду при 4 головах KV, 0 при 2 | нульовий (вихід побітово той самий) | один рядок |
-| 5 | Розділити цикл на внутрішні й крайові тайли (маска) | −3,6% префіл | середній | ~30 рядків |
-| 6 | Прибрати розпакування: добуток просто з ніблів | −15…−17% ядра | високий | великий |
-| 7 | P·V у цілих числах (поканальна квантизація V) | до −13% циклу префілу | високий | великий + формат кешу |
-| 8 | Злити RMSNorm в одне ядро | ~−1,3 мс на крок | низький | середній |
+| 1 | Key tile 16 on prefill (`_get_tile_size`) | **−8…−9% of the attention kernel** | none | one line |
+| 2 | Move the zero-point correction for V out of the loop into the epilogue | −9.6% prefill, −4.9% decode | medium (math with α) | ~15 lines |
+| 3 | Cache the contiguous weight shards in the GGUF plugin | **−6% of the decode step on both the test machine and the production 27B** | none | ~10 lines |
+| 4 | BLOCK_M = heads per KV, when the query has one token | −19…−23% decode at 4 KV heads, 0 at 2 | none (output bit-identical) | one line |
+| 5 | Split the loop into inner and edge tiles (mask) | −3.6% prefill | medium | ~30 lines |
+| 6 | Remove the unpacking: the product directly from the nibbles | −15…−17% of the kernel | high | large |
+| 7 | P·V in integers (per-channel quantization of V) | up to −13% of the prefill loop | high | large + cache format |
+| 8 | Fuse RMSNorm into one kernel | ~−1.3 ms per step | low | medium |
 
-**Про пункт 6.** На gfx1030 є інструкція `v_dot8_i32_i4` — вісім множень
-4-бітних чисел за такт на доріжку, удвічі більше за нинішню `v_dot4c_i32_i8`.
-Triton типу int4 не має, тож дістатися до неї можна лише вбудованим
-асемблером, а це фактично ручне матричне множення замість `tl.dot`. Але є
-спосіб зробити це **без утрати якості**: 8-бітний запит розкласти на дві
-4-бітні половини (`Q = 16·Q_старша + Q_молодша`) і зробити два проходи
-`v_dot8`. Кількість тактів на множення при цьому та сама, що зараз, зате
-розпакування ключів зникає повністю — а це і є ті 15–17%.
+**About item 6.** On gfx1030 there is the instruction `v_dot8_i32_i4`: eight multiplications of
+4-bit numbers per clock per lane, twice as many as the current `v_dot4c_i32_i8`.
+Triton has no int4 type, so it can be reached only through inline
+assembly, which is in effect a hand-written matrix multiplication instead of `tl.dot`. But there is
+a way to do this **without loss of quality**: split the 8-bit query into two
+4-bit halves (`Q = 16·Q_high + Q_low`) and run two passes of
+`v_dot8`. The number of clocks per multiplication stays the same as now, but
+the unpacking of the keys disappears entirely - and that is the very 15-17%.
 
-**Про пункт 7.** Нині `P·V` рахується у fp16 (1024 інструкції на ітерацію
-проти 512 у цілочисельного `Q·K`), бо масштаб значень заданий на токен, тобто
-лежить на осі згортки, і винести його за добуток не можна. Якщо квантувати V
-**поканально в межах блока** (16 токенів), масштаб опиниться на осі виходу і
-добуток стане цілочисельним. Ціна — масштаби V ростуть із 4 Б на токен до
-32 Б (або 8–16 Б при більших групах), тобто кеш більшає на 6–20%.
+**About item 7.** Currently `P·V` is computed in fp16 (1024 instructions per iteration
+versus 512 for the integer `Q·K`), because the value scale is set per token, that is, it
+lies on the reduction axis, and it cannot be moved out of the product. If V is quantized
+**per channel within a block** (16 tokens), the scale ends up on the output axis, and
+the product becomes integer. The price: the V scales grow from 4 B per token to
+32 B (or 8-16 B with larger groups), that is, the cache grows by 6-20%.
 
-**Чого робити не варто.** Збільшувати кількість варпів; зменшувати BLOCK_M на
-префілі (це протилежне пунктові 4, який стосується ЛИШЕ декоду); чіпати
-правило вибору сегментів; оптимізувати запис у кеш, Адамар
-або GDN — усе це заміряно й нічого не дає.
+**What is not worth doing.** Increasing the number of warps; reducing BLOCK_M on
+prefill (this is the opposite of item 4, which concerns ONLY decode); touching the
+rule for choosing segments; speeding up cache writes, the Hadamard
+transform, or GDN. All of this has been measured and gives nothing.
 
-## 7. Де що лежить
+## 7. Where things are
 
-* Профілі за ядрами: `~/vllm-logs/pipeline/prof-i4.json`, `prof-i8.json`,
-  `prof-shapes.json`; звід — `python3 ~/vllm-bench/layer-breakdown.py i4 i8`.
-* Журнали прогонів: `~/vllm-logs/pipeline/cherga{1..5}.log`;
-  реалізація й перевірка — `cherga-pv{1..8}.log` там само.
-* Розбори підагентів (перевіряти, а не вірити): `A-stages.md`, `B-isa.md`,
-  `C-layer-ops.md`, `D-gdn.md` там само.
-* Зведена таблиця швидкодії за два дні: `docs/int4-speed-timeline.md`
-  (будується з `~/vllm-logs/kv9b-*.json`, числа не переписуються руками).
-* Стенди: `profil9b.py`, `stage-probe.py`, `isa.py`, `warps-tile.py`,
-  `layer-breakdown.py` у `~/vllm-bench/`.
-* Стенди перевірки правок там само: `ab-int4.py` (A/B по колу),
-  `xcheck.py` (звірка з 16-бітним ядром на тих самих даних),
-  `dot8-probe.py` (пункт 6), `vgpr-pv.py` (дамп ISA під `isa.py`).
+* Profiles by kernel: `~/vllm-logs/pipeline/prof-i4.json`, `prof-i8.json`,
+  `prof-shapes.json`; summary - `python3 ~/vllm-bench/layer-breakdown.py i4 i8`.
+* Run logs: `~/vllm-logs/pipeline/cherga{1..5}.log`;
+  implementation and verification - `cherga-pv{1..8}.log` in the same place.
+* Subagent analyses (verify, do not trust): `A-stages.md`, `B-isa.md`,
+  `C-layer-ops.md`, `D-gdn.md` in the same place.
+* Summary table of speed over two days: `docs/int4-speed-timeline.md`
+  (built from `~/vllm-logs/kv9b-*.json`; the numbers are not retyped by hand).
+* Measurement scripts: `profil9b.py`, `stage-probe.py`, `isa.py`, `warps-tile.py`,
+  `layer-breakdown.py` in `~/vllm-bench/`.
+* Check scripts for the edits, in the same place: `ab-int4.py` (A/B in rounds),
+  `xcheck.py` (cross-check against the 16-bit kernel on the same data),
+  `dot8-probe.py` (item 6), `vgpr-pv.py` (ISA dump under `isa.py`).
 
-## 8. Що зроблено за чергою робіт і що це дало (31.08.2026)
+## 8. What was done from the work queue and what it gave (31.08.2026)
 
-Реалізовано пункти 1–5 і 7; пункт 6 закрито заміром; пункт 8 не чіпано.
-Усі числа нижче — медіани прогонів по колу (варіанти чергуються, бо
-послідовні заміри розходилися до 20% через нагрівання карти), розкид
-0,5–3%.
+Items 1-5 and 7 were implemented; item 6 was closed by a measurement; item 8 was not touched.
+All numbers below are medians of runs in rounds (the variants alternate, because
+successive measurements diverged by up to 20% due to the card heating up), with a spread of
+0.5-3%.
 
-### 8.1. Головний результат: префіл на 20% швидший
+### 8.1. Main result: prefill 20% faster
 
-Наскрізно, Qwen3.5-9B UD-Q4_K_XL, TP=2, кеш `int4_per_token_head`, W4A8:
+End to end, Qwen3.5-9B UD-Q4_K_XL, TP=2, cache `int4_per_token_head`, W4A8:
 
-| токенів | старе ядро | нове ядро | зміна |
+| tokens | old kernel | new kernel | change |
 |---:|---:|---:|---:|
-| 1 183 | 1367,6 | 1373,4 | +0,4% |
-| 4 542 | 1345,5 | 1365,3 | +1,5% |
-| 8 763 | 1300,6 | 1342,6 | +3,2% |
-| 18 148 | 1175,5 | 1267,1 | +7,8% |
-| 37 390 | 971,0 | 1096,3 | **+12,9%** |
-| 74 105 | 731,2 | 878,9 | **+20,2%** |
+| 1 183 | 1367.6 | 1373.4 | +0.4% |
+| 4 542 | 1345.5 | 1365.3 | +1.5% |
+| 8 763 | 1300.6 | 1342.6 | +3.2% |
+| 18 148 | 1175.5 | 1267.1 | +7.8% |
+| 37 390 | 971.0 | 1096.3 | **+12.9%** |
+| 74 105 | 731.2 | 878.9 | **+20.2%** |
 
-Квадратичний член підгонки `t(L)` впав з 9,25e-09 до 6,21e-09 — рівно на
-третину, тобто саме на ту частку, яку займає увага. Екстраполяція на вікно
-163840: 455 → 590 ток/с. Декод при контексті 32 тис.: 58,87 → 60,90 ток/с
-(+3,4%), на порожньому контексті 72,41 → 73,08.
+The quadratic term of the fit `t(L)` fell from 9.25e-09 to 6.21e-09, exactly by a
+third, that is, by precisely the share that attention occupies. Extrapolation to a window of
+163840: 455 -> 590 tokens/s. Decode at a context of 32 thousand: 58.87 -> 60.90 tokens/s
+(+3.4%), on an empty context 72.41 -> 73.08.
 
-Якість не постраждала: перплексія парними зернами (101/202/303) 5,9680 /
-5,9670 / 5,9627 проти 5,9655 / 5,9644 / 5,9518 — усі три трохи нижчі, тобто
-різниця в межах шуму.
+Quality did not suffer: perplexity with paired seeds (101/202/303) 5.9680 /
+5.9670 / 5.9627 versus 5.9655 / 5.9644 / 5.9518 - all three slightly lower, that is,
+the difference is within the noise.
 
-⚠️ **Це стосується ЛИШЕ шляху int4.** Бойова служба працює на
-`int8_per_token_head`, а той іде об'єднаним ядром
-(`triton_unified_attention.py`), не пакованим. Із зробленого її стосується
-тільки п.3. Природний наступний крок — перенести п.7 в об'єднане ядро: V там
-теж цілочисельний, тож той самий прийом мав би дати ті самі −25%.
+⚠️ **This applies ONLY to the int4 path.** The production service runs on
+`int8_per_token_head`, and that goes through the unified kernel
+(`triton_unified_attention.py`), not the packed one. Of what was done, only
+item 3 applies to it. The natural next step is to port item 7 to the unified kernel: V there
+is also integer, so the same technique should give the same −25%.
 
-### 8.2. Пункт 7 (P·V у цілих числах) — виявився дешевшим за задум
+### 8.2. Item 7 (P·V in integers) - turned out cheaper than planned
 
-У плані стояла поканальна квантизація V із зростанням кешу на 6–20%. Цього
-не знадобилося: квантується **P по рядку** (максимум рядка → масштаб на
-рядок), а V береться в тому вигляді, у якому вже лежить у кеші. Масштаб
-опиняється на осі виходу, добуток стає `tl.dot(int8)`, **формат кешу не
-змінюється взагалі**.
+The plan had per-channel quantization of V with a cache growth of 6-20%. This
+was not needed: **P is quantized per row** (row maximum -> scale per
+row), while V is taken in the form in which it already lies in the cache. The scale
+ends up on the output axis, the product becomes `tl.dot(int8)`, and **the cache format does not
+change at all**.
 
-| форма | без п.7 | з п.7 | зміна |
+| shape | without item 7 | with item 7 | change |
 |---|---:|---:|---:|
-| префіл, квадрат 4096 | 71,63 | 55,01 мс/шар | **−23,2%** |
-| префіл, qlen=2048 при 32768 (форма сервера) | 541,43 | 401,74 | **−25,8%** |
-| декод, контекст 32768 | 0,8605 | 0,8615 мс/шар | +0,1% |
+| prefill, square 4096 | 71.63 | 55.01 ms/layer | **−23.2%** |
+| prefill, qlen=2048 at 32768 (server shape) | 541.43 | 401.74 | **−25.8%** |
+| decode, context 32768 | 0.8605 | 0.8615 ms/layer | +0.1% |
 
-Похибка проти 16-бітного ядра на тих самих даних не зросла: 1,961e-03 →
-1,963e-03 на префілі, однакова до четвертої значущої на декоді.
+The error against the 16-bit kernel on the same data did not grow: 1.961e-03 ->
+1.963e-03 on prefill, identical to the fourth significant digit on decode.
 
-На декоді виграшу немає (тайл і блок малі, сталі витрати рядкового максимуму
-з'їдають зекономлені інструкції), тому там прапорець вимкнено:
-`VLLM_ROCM_INT4_PV_INT8=1` — лише префіл, `=2` — і декод, для порівнянь.
+At decode there is no gain (the tile and block are small, the fixed costs of the row maximum
+eat up the saved instructions), so the flag is off there:
+`VLLM_ROCM_INT4_PV_INT8=1` - prefill only, `=2` - decode as well, for comparisons.
 
-### 8.3. Пункт 5 (маска лише крайовим тайлам) — ШКОДИТЬ, вимкнено
+### 8.3. Item 5 (mask only for edge tiles) - HARMFUL, switched off
 
-Задум був у тому, щоб не рахувати маску послідовності для тайлів, які цілком
-лежать усередині причинного трикутника. Замір показав протилежне:
+The idea was not to compute the sequence mask for tiles that lie entirely
+inside the causal triangle. The measurement showed the opposite:
 
-| варіант | квадрат 4096 | qlen=2048 при 32768 |
+| variant | square 4096 | qlen=2048 at 32768 |
 |---|---:|---:|
-| початковий стан | 71,63 | 541,43 |
-| + п.5 | 75,13 (**+4,9%**) | 559,21 (**+3,3%**) |
-| + п.7 | 55,01 (−23,2%) | 401,74 (−25,8%) |
-| + п.7 і п.5 разом | 86,03 (**+20,1%**) | 624,27 (**+15,3%**) |
+| initial state | 71.63 | 541.43 |
+| + item 5 | 75.13 (**+4.9%**) | 559.21 (**+3.3%**) |
+| + item 7 | 55.01 (−23.2%) | 401.74 (−25.8%) |
+| + item 7 and item 5 together | 86.03 (**+20.1%**) | 624.27 (**+15.3%**) |
 
-Тобто разом із п.7 він коштує +56% понад сам п.7. Механізм **не з'ясовано**:
-за дампом ISA обидві збірки мають ті самі 256 VGPR і 107 SGPR, майже однакове
-число комірок виливу (298 проти 300) і тіло циклу по тайлах завдовжки 3497
-проти 3503 інструкцій із тим самим складом. Ані тиск на регістри, ані обсяг
-коду 56% не пояснюють; лишається сама умова часу виконання всередині циклу.
-Код лишено за прапорцем `VLLM_ROCM_INT4_EDGE_MASK` (типово 0).
+That is, together with item 7 it costs +56% on top of item 7 alone. The mechanism is **not established**:
+by the ISA dump both builds have the same 256 VGPR and 107 SGPR, an almost equal
+number of spill slots (298 versus 300) and a tile loop body 3497
+versus 3503 instructions long with the same composition. Neither register pressure nor code
+size explains 56%; what remains is the runtime condition itself inside the loop.
+The code is kept behind the flag `VLLM_ROCM_INT4_EDGE_MASK` (default 0).
 
-⚠️ **Саме цей пункт і зіпсував перший наскрізний замір.** Він стояв
-увімкненим за замовчуванням, а стенд `ab-int4.py` не виставляв прапорець
-явно — тобто обидві гілки брали його типове значення, і «п.7» насправді
-мірявся поверх п.5. Звідси взялися і хибні +17% у мікростенді, і жалюгідні
-+1,6% наскрізно. Правило на майбутнє: **кожен прапорець мусить стояти в
-наборі приладу явно в обох станах**; покладатися на типове значення не можна.
+⚠️ **It was this very item that spoiled the first end-to-end measurement.** It stood
+enabled by default, and the `ab-int4.py` harness did not set the flag
+explicitly, that is, both arms took its default value, and "item 7" was in fact
+measured on top of item 5. This is where both the false +17% in the microbenchmark and the meagre
++1.6% end to end came from. A rule for the future: **every flag must be set in
+the tool's configuration explicitly in both states**; one cannot rely on the default value.
 
-### 8.4. Пункт 4 (BLOCK_M за числом голів на декоді) — підтверджено
+### 8.4. Item 4 (BLOCK_M by the number of heads at decode) - confirmed
 
-Декод, контекст 32768, голів 32/4: 0,8605 → 0,6699 мс/шар (**−22,2%**), вихід
-збігається побітово. При двох головах KV на ранг (форма 27B при TP=2) виграшу
-немає — сітка вдвічі вужча, ядро впирається в затримки пам'яті.
+Decode, context 32768, heads 32/4: 0.8605 -> 0.6699 ms/layer (**−22.2%**), the output
+is bit-identical. With two KV heads per rank (the 27B shape at TP=2) there is no
+gain: the grid is twice as narrow, and the kernel is bound by memory latency.
 
-### 8.5. Пункт 1 (тайл 16 на префілі) — не просто зайвий, а шкідливий
+### 8.5. Item 1 (tile 16 on prefill) - not merely unnecessary but harmful
 
-⚠️ Спершу тут стояло «дає −0,0…−0,4%». Це була **помилка приладу, не заміру**:
-рядок «+ тайл 16» у `ab-int4.py` виставляє `VLLM_ROCM_INT4_TILE=0`, а нуль
-означає «за спільним правилом», тобто ті самі 32. Гілка порівнювала стан сама
-з собою — звідси й нулі. Той самий недогляд, що й з прапорцем п.5: покладатися
-на типове значення не можна ніде.
+⚠️ At first this said "gives −0.0…−0.4%". That was **an error of the tool, not of the measurement**:
+the line "+ tile 16" in `ab-int4.py` sets `VLLM_ROCM_INT4_TILE=0`, and zero
+means "by the common rule", that is, the same 32. The arm compared a state with
+itself, hence the zeros. The same oversight as with the item 5 flag: one cannot rely
+on a default value anywhere.
 
-Справжній замір дає перебір `warps-tile.py` (31.08, після переходу на
-цілочисельний P·V), і він однозначний:
+The real measurement comes from the `warps-tile.py` sweep (31.08, after the switch to
+integer P·V), and it is unambiguous:
 
-| варпів | тайл | qlen=8192 | qlen=2048 при 32768 |
+| warps | tile | qlen=8192 | qlen=2048 at 32768 |
 |---:|---:|---:|---:|
-| 4 | 16 | 284,94 | 533,45 |
-| 4 | **32** | **219,57** | **398,57** |
-| 4 | 64 | 277,03 | 520,46 |
-| 8 | 16 | 360,13 | 678,95 |
-| 8 | 32 | 325,19 | 605,86 |
-| 8 | 64 | 301,55 | 572,29 |
+| 4 | 16 | 284.94 | 533.45 |
+| 4 | **32** | **219.57** | **398.57** |
+| 4 | 64 | 277.03 | 520.46 |
+| 8 | 16 | 360.13 | 678.95 |
+| 8 | 32 | 325.19 | 605.86 |
+| 8 | 64 | 301.55 | 572.29 |
 
-Тайл 16 коштує +30% часу ядра проти 32, тайл 64 — +26…+31%. Вісім варпів
-гірші скрізь, як і раніше. На декоді тайл 16 і 32 нарізно нерозрізненні
-(0,7716 проти 0,7792 мс), тайл 64 гірший на 30%.
+Tile 16 costs +30% of kernel time versus 32, tile 64 costs +26…+31%. Eight warps
+are worse everywhere, as before. At decode tiles 16 and 32 taken separately are indistinguishable
+(0.7716 versus 0.7792 ms), tile 64 is worse by 30%.
 
-Обидва старі висновки (тайл 32, чотири варпи) переміряно саме тому, що їх
-робили ДО п.7, а той змінив тиск на регістри (комірок виливу 376 → 298).
-Вони встояли.
+Both old conclusions (tile 32, four warps) were re-measured precisely because they had been
+made BEFORE item 7, and that changed the register pressure (spill slots 376 -> 298).
+They held.
 
-### 8.6. Пункт 3 (кеш суцільних шардів GGUF) — вмикається, але дає ~1%
+### 8.6. Item 3 (cache of contiguous GGUF shards) - gets enabled but gives ~1%
 
-Кеш працює: 8 шарів, 24 шарди, **99 МіБ на ранг**. Наскрізно це дало +0,9%
-декоду на порожньому контексті й +1,0% при 32 тис., а на префілі нічого — тоді
-як профіль обіцяв 6%. Оцінка в §4.1 завищена принаймні втричі; вимірювати
-такі речі треба наскрізно, а не за сумою рядків профілю.
+The cache works: 8 layers, 24 shards, **99 MiB per rank**. End to end it gave +0.9%
+of decode on an empty context and +1.0% at 32 thousand, and nothing on prefill, whereas
+the profile promised 6%. The estimate in §4.1 is overstated at least threefold; such
+things must be measured end to end, not by the sum of profile rows.
 
-⚠️ **Типово вимкнено, бо воно поклало бойовий сервер.** У 27B змішаних шарів
-17, а не 8, і копії живуть поруч зі зведеним тензором (звільнити його не
-можна, див. нижче). При вікні 163840 і `gpu-memory-utilization 0.86` службі
-забракло пам'яті: «2.69 GiB KV cache is needed, which is larger than the
-available KV cache memory (1.89 GiB)» — п'ять невдалих запусків поспіль, поки
-я не зіставив час падінь із власною правкою. Один відсоток декоду не вартий
-третини вікна контексту, тож `VLLM_GGUF_SHARD_CACHE` типово `0`.
+⚠️ **Disabled by default, because it brought down the production server.** The mixed layers in the 27B number
+17, not 8, and the copies live alongside the combined tensor (it cannot
+be freed, see below). At a window of 163840 and `gpu-memory-utilization 0.86` the service
+ran out of memory: "2.69 GiB KV cache is needed, which is larger than the
+available KV cache memory (1.89 GiB)" - five failed starts in a row, until
+I matched the time of the failures against my own edit. One percent of decode is not worth
+a third of the context window, so `VLLM_GGUF_SHARD_CACHE` defaults to `0`.
 
-Дорогою знайдено дві пастки, обидві коштували порожніх прогонів:
+Two pitfalls were found along the way, both cost empty runs:
 
-* **Звільняти `qweight` не можна.** Це параметр модуля, і torch.compile
-  лишає його входом графа з жорстко записаною формою. Ключ кешу графів не
-  враховує `VLLM_GGUF_SHARD_CACHE`, тож граф, скомпільований без кешу,
-  підхоплюється прогоном із кешем — і сервер падає ще на старті з
-  `wrong number of dimensions1 for op: input`. Саме так тричі поспіль не
-  піднявся прогін. Тепер зведений тензор лишається на місці (ціна — ті
-  99 МіБ), а стенд стирає `~/.cache/vllm/torch_compile_cache` перед кожною
-  гілкою: інакше друга гілка мовчки виконає граф першої.
-* **Логер плагіна був невидимий.** vLLM налаштовує обробники лише для дерева
-  `vllm.*`; повідомлення логера з іменем `vllm_gguf_plugin.*` зникали
-  безслідно. Через це два прогони діагностики показали «кеш не ввімкнувся
-  жодного разу», хоча він вмикався. Ім'я змінено на `vllm.gguf_plugin.linear`.
+* **`qweight` must not be freed.** It is a module parameter, and torch.compile
+  keeps it as a graph input with a hard-coded shape. The graph cache key does not
+  take `VLLM_GGUF_SHARD_CACHE` into account, so a graph compiled without the cache
+  is picked up by a run with the cache, and the server crashes right at start-up with
+  `wrong number of dimensions1 for op: input`. This is exactly how the run failed to come up
+  three times in a row. Now the combined tensor stays in place (the price is those
+  99 MiB), and the harness erases `~/.cache/vllm/torch_compile_cache` before each
+  arm: otherwise the second arm silently executes the graph of the first.
+* **The plugin logger was invisible.** vLLM configures handlers only for the
+  `vllm.*` tree; messages of a logger named `vllm_gguf_plugin.*` disappeared
+  without a trace. Because of this two diagnostic runs showed "the cache was not enabled
+  even once", although it was being enabled. The name was changed to `vllm.gguf_plugin.linear`.
 
-### 8.7. Пункт 6 (множення просто з ніблів) — закрито заміром
+### 8.7. Item 6 (multiplication directly from the nibbles) - closed by a measurement
 
-Добуток 32×256×32, 64 ітерації, база — наявне ядро (`tl.dot(int8)` **разом із
-розпакуванням ніблів**):
+Product 32×256×32, 64 iterations, the baseline is the existing kernel (`tl.dot(int8)` **together
+with the unpacking of the nibbles**):
 
-| спосіб | мкс | проти бази | правильність |
+| method | µs | against baseline | correctness |
 |---|---:|---:|---|
-| `tl.dot(int8)` + розпакування (як зараз) | 36,64 | — | еталон |
-| `v_dot8`, 8-бітний запит, два проходи | 55,23 | +50,7% | розходження 0 |
-| `v_dot8`, дві команди в одній вставці | 90,51 | +147,0% | ⚠️ хибна, 1133 |
-| `v_dot8`, 4-бітний запит, один прохід | 36,37 | −0,8% | розходження 0 |
+| `tl.dot(int8)` + unpacking (as now) | 36.64 | - | reference |
+| `v_dot8`, 8-bit query, two passes | 55.23 | +50.7% | difference 0 |
+| `v_dot8`, two instructions in one insertion | 90.51 | +147.0% | ⚠️ wrong, 1133 |
+| `v_dot8`, 4-bit query, one pass | 36.37 | −0.8% | difference 0 |
 
-Чотирибітний варіант — це межа можливого: у ньому розпакування немає взагалі,
-а виграшу все одно нуль, тобто саме множення через вбудований асемблер
-приблизно на 15% повільніше за `tl.dot`. Причина не в інструкції, а в
-**перескладанні множників**: `tl.inline_asm_elementwise` вимагає обидва
-аргументи у формі результату `[M, T]`, тож кожен із 32 кроків по каналах
-наново будує два таких тензори, тоді як `tl.dot` тримає їх у локальній
-пам'яті й переставляє один раз на тайл. Обійти це в межах Triton неможливо —
-лишається писати матричне множення в асемблері з нуля, а це вже окрема робота.
+The four-bit variant is the limit of the possible: there is no unpacking in it at all,
+and the gain is still zero, that is, the multiplication itself through inline assembly is
+about 15% slower than `tl.dot`. The reason is not the instruction but the
+**rebuilding of the operands**: `tl.inline_asm_elementwise` requires both
+arguments in the shape of the result `[M, T]`, so each of the 32 steps over the channels
+builds two such tensors anew, whereas `tl.dot` keeps them in local
+memory and permutes them once per tile. This cannot be worked around within Triton;
+what remains is to write the matrix multiplication in assembly from scratch, and that is a separate job.
 
-### 8.8. Пункт 8 (злити RMSNorm) — робити нічого не треба
+### 8.8. Item 8 (fuse RMSNorm) - nothing needs to be done
 
-Профіль у §4.2 показував нормування розкладеним на `aten::mean`, `pow`,
-`rsqrt`, `mul`, `add` — по 81 виклику на крок. Але профіль знімався з
-`enforce_eager=True` (`profil9b.py:108`), бо інакше декод іде захопленим
-графом і профілювальник бачить один суцільний виклик. **Сервер працює не
-так**: у ньому ввімкнено `CompilationMode.VLLM_COMPILE`, і inductor зливає ці
-операції сам.
+The profile in §4.2 showed normalization split into `aten::mean`, `pow`,
+`rsqrt`, `mul`, `add` - 81 calls each per step. But the profile was taken with
+`enforce_eager=True` (`profil9b.py:108`), because otherwise decode goes through the captured
+graph and the profiler sees one single call. **The server does not work that
+way**: `CompilationMode.VLLM_COMPILE` is enabled in it, and inductor fuses these
+operations on its own.
 
-Перевірено за згенерованим кодом у `~/.cache/vllm/torch_compile_cache` після
-запуску бойової 27B: з 802 файлів 362 містять `rsqrt`, і в 352 з них у тому ж
-ядрі є зведення. Назви ядер говорять самі за себе:
+Verified by the generated code in `~/.cache/vllm/torch_compile_cache` after
+starting the production 27B: of 802 files, 362 contain `rsqrt`, and in 352 of them the same
+kernel has a reduction. The kernel names speak for themselves:
 `triton_per_fused__to_copy__unsafe_view_add_clone_mean_mul_pow_rsqrt_silu_…`
-і `triton_red_fused__to_copy_add_fused_add_rms_norm_…`.
+and `triton_red_fused__to_copy_add_fused_add_rms_norm_…`.
 
-⚠️ **Загальніший висновок: числа §4.2 описують не ту програму, що працює.**
-Замір під `enforce_eager` правдивий для ядер (вони ті самі), але хибний для
-всього, що inductor зливає, — тобто саме для ланцюжків дрібних операцій
-torch. Наступного разу такі рядки профілю треба спершу звіряти зі
-згенерованим кодом, а вже потім ставити в чергу робіт.
+⚠️ **The more general conclusion: the numbers of §4.2 describe a program other than the one that runs.**
+A measurement under `enforce_eager` is truthful for the kernels (they are the same) but false for
+everything that inductor fuses, that is, precisely for chains of small torch
+operations. Next time such profile rows must first be checked against the
+generated code, and only then put into the work queue.
 
-## 9. Огляд коду 31.08: що ще знайшлося
+## 9. Code review of 31.08: what else turned up
 
-### 9.1. Той самий прийом дає +24% бойовому шляху int8
+### 9.1. The same technique gives +24% to the production int8 path
 
-Об'єднане ядро (`triton_unified_attention.py`) обслуговує кеш
-`int8_per_token_head` — саме той, на якому працює служба. Значення там лежать
-у кеші **вже цілими**, але `_cast_kv_tile` приводить їх до fp16, і добуток
-P·V іде у fp16 — точнісінько як було в пакованому ядрі до §8.2. Причому тут
-іще простіше: квантизація симетрична (масштаб `max|x|/127`, нуль-точки
-немає), тож поправка не потрібна взагалі.
+The unified kernel (`triton_unified_attention.py`) serves the
+`int8_per_token_head` cache, the very one the service runs on. The values there lie
+in the cache **already as integers**, but `_cast_kv_tile` casts them to fp16, and the product
+P·V runs in fp16, exactly as it did in the packed kernel before §8.2. Moreover, here
+it is even simpler: the quantization is symmetric (scale `max|x|/127`, no
+zero point), so no correction is needed at all.
 
-Наскрізно на 9B, кеш int8, TP=2:
+End to end on 9B, int8 cache, TP=2:
 
-| токенів | було | стало | зміна |
+| tokens | before | after | change |
 |---:|---:|---:|---:|
-| 4 542 | 1272,5 | 1301,0 | +2,2% |
-| 8 763 | 1215,2 | 1268,1 | +4,4% |
-| 18 148 | 1065,8 | 1152,6 | +8,1% |
-| 37 390 | 822,1 | 946,9 | **+15,2%** |
-| 74 105 | 559,7 | 691,6 | **+23,6%** |
+| 4 542 | 1272.5 | 1301.0 | +2.2% |
+| 8 763 | 1215.2 | 1268.1 | +4.4% |
+| 18 148 | 1065.8 | 1152.6 | +8.1% |
+| 37 390 | 822.1 | 946.9 | **+15.2%** |
+| 74 105 | 559.7 | 691.6 | **+23.6%** |
 
-Квадратичний член 1,552e-08 → 1,060e-08 (−31,7%). За підгонкою на вікні
-163840 це 315 → 418 ток/с (+32,7%) — і саме там увага займає 80% часу
-префілу. Перплексія парними зернами: +0,0028, +0,0020, −0,0002; середнє
-+0,0015 при межі шуму 0,018, тобто вдесятеро менше за похибку приладу.
-Прапорець `VLLM_ROCM_INT8_PV_INT8`, типово 1 (лише префіл).
+The quadratic term 1.552e-08 -> 1.060e-08 (−31.7%). By the fit, at a window of
+163840 this is 315 -> 418 tokens/s (+32.7%), and it is exactly there that attention takes 80% of
+prefill time. Perplexity with paired seeds: +0.0028, +0.0020, −0.0002; the mean
++0.0015 against a noise bound of 0.018, that is, ten times smaller than the tool's error.
+Flag `VLLM_ROCM_INT8_PV_INT8`, default 1 (prefill only).
 
-### 9.2. Байтові читання KV: спроба й невдача
+### 9.2. Byte reads of KV: an attempt and a failure
 
-Розбір машинного коду за рядками джерела показав, де насправді час:
+The breakdown of machine code by source lines showed where the time really is:
 
-| що | інструкцій | з них |
+| what | instructions | of which |
 |---|---:|---|
-| розпакування ніблів (`unpack_int4_nibbles`) | 415 | лише 128 — сама арифметика; решта 287 — перекладання через локальну пам'ять по одному байту (`ds_write_b8` × 128) |
-| завантаження K | 111 | 32 × `buffer_load_ubyte` — по байту на доріжку |
-| завантаження V | 122 | те саме |
+| unpacking the nibbles (`unpack_int4_nibbles`) | 415 | only 128 are the arithmetic itself; the other 287 are moves through local data share one byte at a time (`ds_write_b8` × 128) |
+| loading K | 111 | 32 × `buffer_load_ubyte`, a byte per lane |
+| loading V | 122 | the same |
 
-Тобто **арифметика розпакування дешева, а дорого коштує рух даних**. Дві
-спроби це полагодити НЕ дали нічого:
+That is, **the unpacking arithmetic is cheap, and what is expensive is the data movement**. Two
+attempts to fix this gave NOTHING:
 
-* підказки `tl.max_contiguous` і `tl.multiple_of` на зсувах і кроках —
-  машинний код не змінився **жодною інструкцією**;
-* зняття маски вздовж осі голови (вона тотожно істинна, коли голова ділиться
-  на пакування без залишку, і саме вона мала б заважати злиттю) — теж
-  жодної зміни.
+* the hints `tl.max_contiguous` and `tl.multiple_of` on offsets and strides:
+  the machine code did not change by **a single instruction**;
+* removing the mask along the head axis (it is identically true when the head divides
+  into the packing without remainder, and it was precisely what should have prevented merging): also
+  no change at all.
 
-Висновок: байтова гранулярність тут — наслідок **розкладки операндів
-`tl.dot`**, яку Triton обирає під саме множення, а не наслідок масок чи
-браку підказок. Полагодити це можна лише написавши завантаження й
-перекладання через локальну пам'ять вручну — тобто тією ж ціною, що й
-пункт 6. Важелі-пустушки з ядра прибрано.
+Conclusion: the byte granularity here is a consequence of **the layout of the operands
+of `tl.dot`**, which Triton chooses to suit the multiplication itself, and not a consequence of masks or
+a lack of hints. It can be fixed only by writing the loading and
+the moves through local data share by hand, that is, at the same price as
+item 6. The dummy levers have been removed from the kernel.
 
-### 9.3. Чому п.5 гальмує — досі невідомо
+### 9.3. Why item 5 slows things down - still unknown
 
-Гіпотеза була така: умова часу виконання розриває клаузули пам'яті (їх у
-збірці з п.5 виявилося 18 замість 48), а на RDNA2 затримку глобальних читань
-прикривати більше нічим — асинхронного копіювання немає.
+The hypothesis was this: the runtime condition breaks up the memory clauses (there turned out
+to be 18 of them in the build with item 5 instead of 48), and on RDNA2 there is nothing else to hide
+the latency of global reads with: there is no asynchronous copy.
 
-Перевірити її чистим дослідом не вийшло, і причина повчальна. Зонд —
-галуження, обидві гілки якого рахують те саме, — **компілятор злив назад в
-одну**: `if c: X else: X` спрощується до `X` будь-яким оптимізатором. Друга
-спроба взяла умову `context_len >= 0`, сподіваючись, що знак компіляторові
-невідомий, — її теж згорнуто. У машинному коді обох варіантів рівно 71
-перехід, як і в базовому.
+It was not possible to test it with a clean experiment, and the reason is instructive. The probe,
+a branch whose both arms compute the same thing, **the compiler merged back into
+one**: `if c: X else: X` is simplified to `X` by any optimizer. The second
+attempt took the condition `context_len >= 0`, hoping that the sign was unknown
+to the compiler, but it was folded too. The machine code of both variants has exactly 71
+branches, the same as the baseline.
 
-Отже гіпотеза не підтверджена й не спростована. Що ВІДОМО напевно: різниця
-не в тиску на регістри (256 VGPR в обох), не в кількості комірок виливу
-(298 проти 300), не в обсязі коду (3497 проти 3503 інструкцій циклу) і не в
-складі інструкцій. Практичний висновок від цього не залежить: п.5 вимкнено.
+So the hypothesis is neither confirmed nor refuted. What IS known for certain: the difference
+is not in register pressure (256 VGPR in both), not in the number of spill slots
+(298 versus 300), not in code size (3497 versus 3503 loop instructions), and not in
+the composition of instructions. The practical conclusion does not depend on this: item 5 is switched off.
 
-### 9.4. Перевірено й відкинуто
+### 9.4. Checked and rejected
 
-* **Внести нуль-точку V у сам добуток** замість накопичувача поправки: V має
-  форму [тайл, голова/2], тож віднімання коштувало б 8192 операцій на
-  ітерацію проти 2048 у нинішнього зведення. Дорожче.
-* **Прибрати маску рядків із оцінок.** `q_mask` тотожна масці запису, тож
-  недійсні рядки й так нікуди не потрапляють. Виграш — 0,2%, а зміна впливає
-  на те, що рахують недійсні рядки у тривимірному шляху. Не варте ризику.
-* **Зліпити квантизацію запиту в одне ядро.** Зараз це шість окремих проходів
-  torch по Q, але вони поза вузьким місцем: ~0,2% часу префілу.
-* **Зайвий `& 0xF` після зсуву на 4.** Компілятор його вже усуває — у
-  машинному коді лишається сам зсув.
+* **Fold the zero point of V into the product itself** instead of the correction accumulator: V has
+  the shape [tile, head/2], so the subtraction would cost 8192 operations per
+  iteration versus 2048 for the current reduction. More expensive.
+* **Remove the row mask from the scores.** `q_mask` is identical to the write mask, so
+  invalid rows do not end up anywhere anyway. The gain is 0.2%, while the change affects
+  what invalid rows compute in the three-dimensional path. Not worth the risk.
+* **Glue the query quantization into one kernel.** Currently these are six separate torch
+  passes over Q, but they are outside the bottleneck: ~0.2% of prefill time.
+* **The redundant `& 0xF` after a shift by 4.** The compiler already eliminates it: only
+  the shift itself remains in the machine code.
 
-### 9.5. Наскрізно на БОЙОВІЙ моделі: +31% префілу, +41% на робочому вікні
+### 9.5. End to end on the PRODUCTION model: +31% prefill, +41% at the working window
 
-Qwen3.8-27B UD-Q4_K_XL, кеш `int8_per_token_head`, вікно 163840, TP=2 —
-конфігурація служби, обидві гілки в одному прогоні:
+Qwen3.8-27B UD-Q4_K_XL, cache `int8_per_token_head`, window 163840, TP=2,
+the service configuration, both arms in one run:
 
-| токенів | fp16 | цілі | зміна |
+| tokens | fp16 | integers | change |
 |---:|---:|---:|---:|
-| 2 390 | 396,7 | 409,5 | +3,2% |
-| 8 763 | 369,2 | 399,2 | +8,1% |
-| 18 148 | 323,9 | 360,2 | +11,2% |
-| 37 390 | 242,3 | 294,8 | **+21,7%** |
-| 74 105 | 162,4 | 212,7 | **+31,0%** |
-| декод, порожній контекст | 25,91 | 26,66 | +2,9% |
-| декод, контекст 32 тис. | 20,60 | 21,12 | +2,5% |
-| квадратичний член `b` | 5,568e-08 | 3,573e-08 | **−35,8%** |
-| префіл на 163840 (підгонка) | 90 | 127 | **+41,1%** |
-| кеш KV, токенів | 175 542 | 203 337 | **+15,8%** |
+| 2 390 | 396.7 | 409.5 | +3.2% |
+| 8 763 | 369.2 | 399.2 | +8.1% |
+| 18 148 | 323.9 | 360.2 | +11.2% |
+| 37 390 | 242.3 | 294.8 | **+21.7%** |
+| 74 105 | 162.4 | 212.7 | **+31.0%** |
+| decode, empty context | 25.91 | 26.66 | +2.9% |
+| decode, context 32 thousand | 20.60 | 21.12 | +2.5% |
+| quadratic term `b` | 5.568e-08 | 3.573e-08 | **−35.8%** |
+| prefill at 163840 (fit) | 90 | 127 | **+41.1%** |
+| KV cache, tokens | 175 542 | 203 337 | **+15.8%** |
 
-Частка уваги на бойовому вікні впала з 81,9% до 74,1%. Виграш росте з
-довжиною промпта саме тому, що зменшується квадратичний член, — і це прямо
-влучає у вузьке місце агентної роботи.
+The share of attention at the production window fell from 81.9% to 74.1%. The gain grows with
+the prompt length precisely because the quadratic term decreases, and this hits
+the bottleneck of agentic work directly.
 
-⚠️ **Виправлення: «кеш KV виріс на 15,8%» — то був артефакт, а не ефект.**
-Спершу я приписав правці зростання кешу з 175 542 до 203 337 токенів. Чотири
-запуски поспіль показали, що це число **двомодальне й від прапорців не
-залежить**: PV=0 дав 175 542, PV=1 дав 203 337, потім PV=1 знову 175 542, а
-PV=1 з Q·K — 203 337. Обмірювання пам'яті у vLLM бере пікове споживання
-пробного прогону, і воно гуляє між двома значеннями залежно від того, що
-встигло скомпілюватися й розміститися. Приписувати цю різницю правці не
-можна.
+⚠️ **Correction: "the KV cache grew by 15.8%" was an artifact, not an effect.**
+At first I attributed to the edit a cache growth from 175 542 to 203 337 tokens. Four
+starts in a row showed that this number is **bimodal and does not depend on the
+flags**: PV=0 gave 175 542, PV=1 gave 203 337, then PV=1 gave 175 542 again, and
+PV=1 with Q·K gave 203 337. Memory measurement in vLLM takes the peak consumption of
+a trial run, and it wanders between two values depending on what
+managed to get compiled and allocated. This difference cannot be attributed
+to the edit.
 
-Справжнє зростання кешу дає лише зміна формату: int4 замість int8 — 379 562
-токени проти 175–203 тисяч, тобто майже вдвічі.
+Real cache growth comes only from changing the format: int4 instead of int8 is 379 562
+tokens against 175-203 thousand, that is, almost twice as many.
 
-### 9.6. Q·K у цілих числах: int8 наздогнав int4
+### 9.6. Q·K in integers: int8 caught up with int4
 
-Наступний крок тієї самої ідеї. В об'єднаному ядрі ключі лежать у кеші
-цілими, але приводяться до fp16 разом із запитом. Запити квантуємо на
-господарі в int8 із масштабом на (токен, голову) — масштаб опиняється на
-РЯДКУ оцінки, тобто поза віссю згортки. Обидві квантизації симетричні, тож
-поправок на нуль-точку немає з жодного боку (на відміну від int4, де
-доводиться віднімати `Q_sum · k_zp`).
+The next step of the same idea. In the unified kernel the keys lie in the cache
+as integers but are cast to fp16 together with the query. We quantize the queries on
+the host to int8 with a scale per (token, head): the scale ends up on
+the ROW of the score, that is, off the reduction axis. Both quantizations are symmetric, so
+there are no zero-point corrections on either side (unlike int4, where
+`Q_sum · k_zp` has to be subtracted).
 
-9B, кеш int8, TP=2, наскрізно:
+9B, int8 cache, TP=2, end to end:
 
-| конфігурація | префіл 74 тис. | `b` | на 163840 (підгонка) |
+| configuration | prefill 74 thousand | `b` | at 163840 (fit) |
 |---|---:|---:|---:|
-| як було, обидва добутки у fp16 | 559,7 | 1,552e-08 | 315 |
-| + P·V цілий | 701,7 | 1,054e-08 | 422 |
-| **+ Q·K цілий** | **877,1** | **6,396e-09** | **584** |
-| для порівняння: int4 + W4A8 | 878,9 | 6,211e-09 | 590 |
+| as it was, both products in fp16 | 559.7 | 1.552e-08 | 315 |
+| + integer P·V | 701.7 | 1.054e-08 | 422 |
+| **+ integer Q·K** | **877.1** | **6.396e-09** | **584** |
+| for comparison: int4 + W4A8 | 878.9 | 6.211e-09 | 590 |
 
-Разом int8 прискорився в **1,57 раза** на префілі, квадратичний член упав на
-58,8%. Перплексія парними зернами: −0,0003, −0,0009, +0,0031 — нуль у межах
-шуму 0,018.
+Altogether int8 became **1.57 times** faster on prefill, and the quadratic term fell by
+58.8%. Perplexity with paired seeds: −0.0003, −0.0009, +0.0031: zero within the
+noise of 0.018.
 
-⚠️ **Наслідок, що змінює вибір формату кешу.** Донедавна int4 був швидший за
-int8 на префілі (саме тому 21.08 бойову службу лишили на int8: int4 давав
-~110 ток/с проти 221 на промпті 60 тис.). Тепер обидва шляхи зійшлися: 877,1
-проти 878,9 ток/с, квадратичні члени 6,40e-09 проти 6,21e-09 — різниця в
-межах дрейфу стенда. Отже вибір більше не про швидкість:
+⚠️ **A consequence that changes the choice of cache format.** Until recently int4 was faster than
+int8 on prefill (which is exactly why on 21.08 the production service was left on int8: int4 gave
+~110 tokens/s versus 221 on a prompt of 60 thousand). Now the two paths have converged: 877.1
+versus 878.9 tokens/s, quadratic terms 6.40e-09 versus 6.21e-09, a difference
+within the drift of the test machine. So the choice is no longer about speed:
 
-* **якість** — int8 краща: перплексія 5,940 проти 5,965, тобто int4 коштує
-  близько 0,4% (той самий порядок, за який відкинуто W4A4);
-* **вікно** — int4 удвічі місткіший, і лише з ним влазить 262144.
+* **quality**: int8 is better: perplexity 5.940 versus 5.965, that is, int4 costs
+  about 0.4% (the same order for which W4A4 was rejected);
+* **window**: int4 holds twice as much, and only with it does 262144 fit.
 
-Прапорець `VLLM_ROCM_QK_INT8`; вимагає ввімкненого `VLLM_ROCM_INT8_PV_INT8`,
-бо без нього значення приводяться до типу запиту, а той тепер цілий.
+Flag `VLLM_ROCM_QK_INT8`; it requires `VLLM_ROCM_INT8_PV_INT8` to be enabled,
+because without it the values are cast to the query type, and that is now integer.
 
-### 9.7. Вибір формату кешу для служби: три гілки на самій 27B
+### 9.7. Choosing the cache format for the service: three arms on the 27B itself
 
-Вікно 163840, три конфігурації в одному прогоні
+Window 163840, three configurations in one run
 (`~/vllm-bench/queue-27b3.sh`):
 
-| конфігурація | 37 тис. | 74 тис. | 163840* | декод 32 тис. | кеш KV |
+| configuration | 37 thousand | 74 thousand | 163840* | decode 32 thousand | KV cache |
 |---|---:|---:|---:|---:|---:|
-| int8, обидва добутки у fp16 (як було вранці) | 242,3 | 162,4 | 90 | 20,60 | 175 542 |
-| int8 + P·V цілий | 302,0 | 223,3 | 136 | 21,60 | 175 542 |
-| int8 + P·V і Q·K цілі | 342,4 | 270,5 | 179 | 21,20 | 203 337 |
-| **int4 + W4A8 (обидва цілі)** | 336,9 | **273,4** | **187** | **21,94** | **379 562** |
+| int8, both products in fp16 (as in the morning) | 242.3 | 162.4 | 90 | 20.60 | 175 542 |
+| int8 + integer P·V | 302.0 | 223.3 | 136 | 21.60 | 175 542 |
+| int8 + integer P·V and Q·K | 342.4 | 270.5 | 179 | 21.20 | 203 337 |
+| **int4 + W4A8 (both integer)** | 336.9 | **273.4** | **187** | **21.94** | **379 562** |
 
-`*` — за підгонкою `t(L) = c + a·L + b·L²`, а не заміром.
+`*`: by the fit `t(L) = c + a·L + b·L²`, not by measurement.
 
-Два висновки. По-перше, **шлях int8 прискорено в 1,67 раза** на довгому
-промпті (162,4 → 270,5) і вдвічі на робочому вікні (90 → 179). По-друге,
-**int4 і int8 зрівнялися у швидкості** (273,4 проти 270,5), тож підстава
-тримати службу на int8 зникла — а int4 дає майже вдвічі більший кеш.
+Two conclusions. First, **the int8 path was sped up 1.67 times** on a long
+prompt (162.4 -> 270.5) and twofold at the working window (90 -> 179). Second,
+**int4 and int8 became equal in speed** (273.4 versus 270.5), so the reason
+to keep the service on int8 is gone, while int4 gives an almost twice larger cache.
 
-Службу переведено на `int4_per_token_head` 31.08. Ціна — якість: на стенді 9B
-перплексія int4 5,965 проти 5,940 у int8, близько 0,4%; на 27B не міряно.
-Повернення — `KV=int8_per_token_head` у `run-int4-mtp.sh`, швидкість буде
-практично та сама.
+The service was moved to `int4_per_token_head` on 31.08. The price is quality: on the 9B test machine
+the perplexity of int4 is 5.965 versus 5.940 for int8, about 0.4%; on the 27B it was not measured.
+Reverting is `KV=int8_per_token_head` in `run-int4-mtp.sh`; the speed will be
+practically the same.

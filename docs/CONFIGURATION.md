@@ -60,7 +60,7 @@ Each of these has a reason:
 
 - `--disable-custom-all-reduce` keeps vLLM's own fast path off. It assumes direct access to the other card (KI-4). The host all-reduce of this fork still works.
 - `--dtype float16` is required, because RDNA2 has no bf16 instructions (KI-3).
-- `--attention-backend TRITON_ATTN` selects the optimized path; `ROCM_ATTN` takes an unoptimized branch on gfx1030.
+- `--attention-backend TRITON_ATTN` selects the path with the kernels adapted for gfx1030; `ROCM_ATTN` takes a branch that is not adapted for it.
 - `--shutdown-timeout 60` keeps upstream from killing workers at once (KI-2).
 
 IDs such as KI-2 refer to [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
@@ -120,11 +120,11 @@ A model outside this list is untested: start from the closest preset and expect 
 
 **Window and KV cache.**
 
-- int4 is the default and holds about ×1.8 the tokens of int8. It also decodes faster on long prompts on the tested path, ×2.3–3 at 125,000 tokens.
+- int4 is the default and holds about ×1.8 the tokens of int8. It also decodes faster on long prompts on the tested path, ×2.3-3 at 125,000 tokens.
 - A window above 131,072 tokens needs int4 on these models. If a window does not fit, the start fails, and the message states the limit (KI-6).
 - A window is a limit for one request. The KV cache is shared by all streams, and its size is in the log, as `GPU KV cache size`.
 
-**Memory fraction.** Lower `--util` if the card has other users. A display on a compute card holds 0.35–0.69 GiB, which limits `--util` to about 0.978 on 16 GB.
+**Memory fraction.** Lower `--util` if the card has other users. A display on a compute card holds 0.35-0.69 GiB, which limits `--util` to about 0.978 on 16 GB.
 
 **Streams.** More streams raise the total throughput and lower the speed of each. The measured points are in [the matrices](PERFORMANCE.md#full-matrices).
 
@@ -198,7 +198,7 @@ reply = client.chat.completions.create(
 print(reply.choices[0].message.content)
 ```
 
-- **Timeouts.** During prompt processing the server sends nothing, so the client timeout has to exceed the longest prefill. A prompt of 125,000 tokens takes 93–441 s, depending on the model.
+- **Timeouts.** During prompt processing the server sends nothing, so the client timeout has to exceed the longest prefill. A prompt of 125,000 tokens takes 93-441 s, depending on the model.
 - **Reasoning.** The reasoning parser moves reasoning text out of `content`. Set `max_tokens` high enough: with reasoning models a low limit can end before any answer starts.
 - **Sampling defaults.** The server takes defaults for missing fields from `generation_config.json` of the model.
 - **Authentication.** There is none. Keep the default `127.0.0.1`, or put your own proxy in front.

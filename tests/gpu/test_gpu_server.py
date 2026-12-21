@@ -11,13 +11,12 @@ Three checks, each with a different sensitivity:
 - `bench/needle.py`: four invented facts at four depths of a long text, sixteen
   questions. Recall from the middle of the context depends on the 4-bit KV cache
   and on the 8-bit activations of prompt processing.
-- Perplexity of two fixed texts (English and Ukrainian, written for this purpose,
-  so no model has seen them). Every token of the text contributes, so a kernel
-  that is slightly wrong moves the number; a broken one moves it by orders of
-  magnitude. The texts are scored twice and the two results are compared. The
-  texts are short and are scored one at a time on purpose: prompt log-probabilities
-  of long or simultaneous requests can run a TP=2 server out of memory
-  (docs/KNOWN_ISSUES.md, KI-24).
+- Perplexity of a fixed English text, written for this purpose, so no model has
+  seen it. Every token of the text contributes, so a kernel that is slightly wrong
+  moves the number; a broken one moves it by orders of magnitude. The text is
+  scored twice and the two results are compared. It is short and the two requests
+  run one at a time on purpose: prompt log-probabilities of long or simultaneous
+  requests can run a TP=2 server out of memory (docs/KNOWN_ISSUES.md, KI-24).
 
 The limits are per served model, taken from the reference runs in
 tests/gpu/RESULTS.md. A model without recorded limits is measured and recorded,
@@ -48,16 +47,16 @@ PPL_LIMIT_S = 900
 # Served model name -> limits. See tests/gpu/RESULTS.md for the runs behind them.
 #
 # qwen3.8-27b (preset qwen3.8-27b, AWQ int4 weights, int4 KV cache, TP=2), 2 Dec 2026:
-# perplexity 7.637054 (English, 378 tokens) and 4.216626 (Ukrainian, 535 tokens),
-# the same to the last digit in eight scorings over two starts of the server; needle
-# 16 of 16 in four runs over the same two starts. With no spread to derive a
-# tolerance from, the perplexity limits are the measured values plus 1 %. For scale:
-# the same model with 4-bit activations in the linear layers, a setting that is
-# off in every preset, gave 168 against 6.70 on another text.
+# perplexity 7.637054 (378 tokens), the same to the last digit in eight scorings
+# over two starts of the server; needle 16 of 16 in four runs over the same two
+# starts. With no spread to derive a tolerance from, the perplexity limit is the
+# measured value plus 1 %. For scale: the same model with 4-bit activations in the
+# linear layers, a setting that is off in every preset, gave 168 against 6.70 on
+# another text. The needle runs used the earlier prompts of bench/needle.py, so
+# needle_hits has not been confirmed with the current ones.
 LIMITS = {
     "qwen3.8-27b": {
         "ppl_en": 7.72,
-        "ppl_uk": 4.26,
         "ppl_repeat_spread": 1e-3,
         "needle_hits": 16,
     },
@@ -149,24 +148,18 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(len(answers), 16, result.describe())
         self.assertGreaterEqual(hits, self.limit("needle_hits"), f"missed: {misses}")
 
-    def check_perplexity(self, language):
-        text = (DATA / f"ppl-{language}.txt").read_text(encoding="utf-8")
+    def test_perplexity_of_the_english_text(self):
+        text = (DATA / "ppl-en.txt").read_text(encoding="utf-8")
         first, tokens = perplexity(self.model, text)
         second, _ = perplexity(self.model, text)
         spread = abs(first - second) / first
-        _gpu.record("server-perplexity", {"model": self.model, "language": language,
+        _gpu.record("server-perplexity", {"model": self.model, "language": "en",
                                           "tokens": tokens, "perplexity": first,
                                           "perplexity_repeat": second, "repeat_spread": spread})
         self.assertTrue(math.isfinite(first) and math.isfinite(second))
         self.assertLessEqual(spread, self.limit("ppl_repeat_spread"),
-                             f"{language}: {first} then {second}")
-        self.assertLessEqual(max(first, second), self.limit(f"ppl_{language}"))
-
-    def test_perplexity_of_the_english_text(self):
-        self.check_perplexity("en")
-
-    def test_perplexity_of_the_ukrainian_text(self):
-        self.check_perplexity("uk")
+                             f"{first} then {second}")
+        self.assertLessEqual(max(first, second), self.limit("ppl_en"))
 
 
 if __name__ == "__main__":

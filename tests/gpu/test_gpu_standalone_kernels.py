@@ -1,8 +1,8 @@
 """The standalone kernels in kernels/: each one builds with hipcc and runs on a card.
 
 A kernel that has a self-check compares its GPU result with direct computation on
-the host and prints the verdict; the test reads that verdict. The messages of the
-kernels are Ukrainian, and the test matches them as they are printed.
+the host and prints the verdict; the test reads that verdict and matches the messages
+as the kernels print them.
 
 What this does not show: the self-check of the matrix-product kernels looks at 12
 random elements of the result, not at all of them. `dot-peak.hip` and `quant-act.hip`
@@ -19,8 +19,8 @@ import _gpu
 BUILD_LIMIT_S = 300
 RUN_LIMIT_S = 300
 
-AGREES = "збігається з прямим рахунком"
-MISMATCH_WORDS = ("ПОМИЛКА", "РОЗБІЖНІСТЬ")
+AGREES = "matches direct computation"
+MISMATCH_WORDS = ("ERROR", "MISMATCH")
 
 # Relative error of dequantized 8-bit activations over the whole matrix, as
 # quant-act8.hip prints it. The input is fixed (srand(42): uniform values in
@@ -79,7 +79,7 @@ class StandaloneKernelTest(_gpu.GpuTest):
 
     def test_quant_act8_agrees_and_dequantizes_within_limit(self):
         ran = self.build_and_run("quant-act8")
-        self.assertIn("УСЕ ЗБІГАЄТЬСЯ З ПРЯМИМ РАХУНКОМ", ran.out, ran.describe())
+        self.assertIn("ALL MATCH DIRECT COMPUTATION", ran.out, ran.describe())
         match = re.search(r"\|\|X\|\|: [0-9.,]+% \(([0-9.eE+-]+)\)", ran.out)
         self.assertIsNotNone(match, "no relative error line\n" + ran.describe())
         self.check_at_most("standalone-kernel", "quant-act8 relative dequantization error",

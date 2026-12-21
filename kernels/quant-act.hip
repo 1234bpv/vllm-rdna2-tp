@@ -1,10 +1,10 @@
-// Квантування активацій у 4 біти для ядра W4A4: fp16 -> беззнакові напівбайти
-// з перемішуванням exllama, плюс суми по групах.
+// Quantization of activations to 4 bits for the W4A4 kernel: fp16 -> unsigned nibbles
+// with the exllama shuffle, plus sums per group.
 //
-// На кожен рядок один масштаб: sa = max|x| / 7 (значення a лежать у -8..7,
-// беремо 7 задля запасу). Пакуємо a' = round(x/sa) + 8 у 0..15.
-// Порядок напівбайтів — той самий exllama [0,2,4,6,1,3,5,7], бо ваги лежать
-// так, а добуток пов'язує однакові позиції.
+// One scale per row: sa = max|x| / 7 (values of a lie in -8..7,
+// 7 is taken for margin). Pack a' = round(x/sa) + 8 into 0..15.
+// The nibble order is the same exllama [0,2,4,6,1,3,5,7], because the weights lie
+// that way, and the product pairs equal positions.
 #include <hip/hip_runtime.h>
 #include <hip/hip_fp16.h>
 #include <cstdio>
@@ -14,7 +14,7 @@
 #define GS 128
 #define WORDS (GS / 8)
 
-// Один блок на рядок; 256 ниток проходять рядок смугами.
+// One block per row; 256 threads walk the row in strips.
 __global__ __launch_bounds__(256) void quant_rows(
     const __half* __restrict__ X, int* __restrict__ Aq,
     float* __restrict__ SAp, float* __restrict__ Sa, int M, int K) {
@@ -22,7 +22,7 @@ __global__ __launch_bounds__(256) void quant_rows(
   const int K8 = K / 8, NG = K / GS;
   __shared__ float red[256];
 
-  // 1. Максимум за модулем по рядку.
+  // 1. Maximum absolute value over the row.
   float mx = 0.f;
   for (int k = threadIdx.x; k < K; k += 256)
     mx = fmaxf(mx, fabsf(__half2float(X[(long)m * K + k])));
@@ -36,8 +36,8 @@ __global__ __launch_bounds__(256) void quant_rows(
   const float inv = 1.0f / sa;
   if (threadIdx.x == 0) Sa[m] = sa;
 
-  // 2. Пакування й суми по групах.
-  //    Порядок напівбайтів exllama: позиція p слова несе k = shuf[p].
+  // 2. Packing and sums per group.
+  //    exllama nibble order: position p of the word holds k = shuf[p].
   const int shuf[8] = {0, 2, 4, 6, 1, 3, 5, 7};
   for (int w = threadIdx.x; w < K8; w += 256) {
     int word = 0, s = 0;
@@ -78,8 +78,8 @@ int main(int argc, char** argv) {
   }
   hipEventRecord(e1); hipEventSynchronize(e1);
   float ms = 0; hipEventElapsedTime(&ms, e0, e1); ms /= 20;
-  printf("квантування активацій M=%d K=%d: %.4f мс\n", M, K, ms);
-  printf("  для порівняння, саме множення при N=17408: 7,47 мс -> надбавка %.1f%%\n",
+  printf("activation quantization M=%d K=%d: %.4f ms\n", M, K, ms);
+  printf("  for comparison, the multiplication alone at N=17408: 7.47 ms -> overhead %.1f%%\n",
          100.0 * ms / 7.47);
   return 0;
 }

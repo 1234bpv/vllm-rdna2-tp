@@ -1,43 +1,43 @@
-// Ядро W4A8 для AMD gfx1030 (RDNA2): ваги 4 біти (беззнакові, 0..15 з нульовими точками),
-// активації 8 бітів (ЗНАКОВІ, -127..127), групове квантування (G = 128).
+// W4A8 kernel for AMD gfx1030 (RDNA2): 4-bit weights (unsigned, 0..15 with zero points),
+// 8-bit activations (SIGNED, -127..127), group quantization (G = 128).
 //
-// ── Математика квантування та згортки ──
-// Активація: x_k = a_k * sa_g, де a_k ∈ [-127, 127] (signed 8-bit),
-//             sa_g — масштаб активацій на групу g (sa_g = max|x| / 127).
-// Вага:      W_k = (q_k - zp_g) * sw_g, де q_k ∈ [0, 15] (unsigned 4-bit),
-//             zp_g — нульова точка ваг на групу g (0..15),
-//             sw_g — масштаб ваг на групу g.
-// G = 128 — розмір групи вздовж K.
+// ── Math of quantization and reduction ──
+// Activation: x_k = a_k * sa_g, where a_k ∈ [-127, 127] (signed 8-bit),
+//             sa_g is the activation scale of group g (sa_g = max|x| / 127).
+// Weight:     W_k = (q_k - zp_g) * sw_g, where q_k ∈ [0, 15] (unsigned 4-bit),
+//             zp_g is the weight zero point of group g (0..15),
+//             sw_g is the weight scale of group g.
+// G = 128 is the group size along K.
 //
-// Зсуваємо ваги та нульові точки у знаковий діапазон [-8, 7]:
+// Shift the weights and zero points into the signed range [-8, 7]:
 //   q_s,k = q_k - 8 ∈ [-8, 7],   zp_s,g = zp_g - 8 ∈ [-8, 7]
-// Тоді:
+// Then:
 //   W_k = (q_s,k - zp_s,g) * sw_g
 //
-// Для однієї групи g (індекси k від 0 до G - 1):
+// For one group g (indices k from 0 to G - 1):
 //   Σ_{k=0}^{G-1} x_k * W_k = Σ a_k * sa_g * (q_s,k - zp_s,g) * sw_g
 //     = sa_g * sw_g * Σ [ a_k * q_s,k - a_k * zp_s,g ]
 //     = sa_g * sw_g * [ Σ (a_k * q_s,k) - zp_s,g * (Σ a_k) ]
 //     = sa_g * sw_g * [ sdot4(a, q_s) - zp_s,g * Sa_g ]
 //
-// де:
-//   Sa_g = Σ a_k — знакова сума активацій по групі (залежить від рядка m і групи g),
-//   sdot4(a, q_s) = Σ_{k=0}^{G-1} a_k * q_s,k обчислюється через апаратну інструкцію v_dot4_i32_i8:
+// where:
+//   Sa_g = Σ a_k is the signed sum of activations over the group (depends on row m and group g),
+//   sdot4(a, q_s) = Σ_{k=0}^{G-1} a_k * q_s,k is computed by the hardware v_dot4_i32_i8:
 //   __builtin_amdgcn_sdot4(a, b, acc, false).
 //
-// Поправка E на боці ваг ПОВНІСТЮ ВІДСУТНЯ, що економить пам'ять та LDS.
+// The correction E on the weight side is COMPLETELY ABSENT, which saves memory and LDS.
 //
-// Накопичення у вихідний акумулятор:
+// Accumulation into the output accumulator:
 //   v = (float)acc - zp_s,g * Sa_g;
 //   fout += (sw_g * sa_g) * v;
 //
-// ── Розкладка в LDS та розпакування ──
-// 1. Активації в LDS: група зі 128 значень = 32 слова int32 (4 знакові байти на слово).
-// 2. Ваги в глобальній пам'яті: 16 слів int32 (8 півбайтів на слово). При записі в LDS
-//    ваги розпаковуються у знакові байти через віднімання 8:
-//    байт_j = ((півбайт_j - 8) & 0xFF).
-//    Група розпакованих ваг у LDS займає 32 слова int32.
-// 3. Загальний бюджет LDS: 17408 + 17408 + 2048 = 36 864 Б (36 КБ).
+// ── LDS layout and unpacking ──
+// 1. Activations in LDS: a group of 128 values = 32 int32 words (4 signed bytes per word).
+// 2. Weights in global memory: 16 int32 words (8 nibbles per word). When written to LDS,
+//    the weights are unpacked into signed bytes by subtracting 8:
+//    byte_j = ((nibble_j - 8) & 0xFF).
+//    A group of unpacked weights takes 32 int32 words in LDS.
+// 3. Total LDS budget: 17408 + 17408 + 2048 = 36864 B (36 KB).
 #include <hip/hip_runtime.h>
 #include <cstdio>
 #include <cstdlib>
@@ -45,18 +45,18 @@
 #include <vector>
 
 #define GS 128
-#define WORDS (GS / 4)        // 32 слова int32 у LDS на групу (128 байтів / 4)
-#define WORDS_RAW (GS / 8)    // 16 слів int32 у пам'яті для 4-бітних ваг
+#define WORDS (GS / 4)        // 32 int32 words in LDS per group (128 bytes / 4)
+#define WORDS_RAW (GS / 8)    // 16 int32 words in memory for 4-bit weights
 
 typedef int int2v __attribute__((ext_vector_type(2)));
 typedef int int4v __attribute__((ext_vector_type(4)));
 
-// Розпакування 8 півбайтів (4-бітних значень 0..15) із 32-бітного слова v у два 32-бітні слова
-// по 4 знакові байти (-8..7) у доповняльному коді: байт_j = ((півбайт_j − 8) & 0xFF).
-// Віднімання 8 виконується від кожного півбайта окремо перед зсувом:
-// (байт_j = ((півбайт_j − 8) & 0xFF)).
-// Зауважимо: скалярне віднімання 32-бітного слова (lo - 0x08080808) не застосовується,
-// оскільки для півбайтів < 8 у 32-бітній арифметиці виникає міжбайтова позика (borrow) у старші байти.
+// Unpacking of 8 nibbles (4-bit values 0..15) from a 32-bit word v into two 32-bit words
+// of 4 signed bytes (-8..7) each in two's complement: byte_j = ((nibble_j − 8) & 0xFF).
+// Subtracting 8 is done on each nibble separately before the shift:
+// (byte_j = ((nibble_j − 8) & 0xFF)).
+// Note: a scalar subtraction on the 32-bit word (lo - 0x08080808) is not used,
+// because for nibbles < 8 in 32-bit arithmetic a borrow goes into the higher bytes.
 static inline __device__ void unpack_nibbles(int v, int& lo, int& hi) {
   int b0 = (v & 0xF) - 8;
   int b1 = ((v >> 4) & 0xF) - 8;
@@ -74,12 +74,12 @@ static inline __device__ void unpack_nibbles(int v, int& lo, int& hi) {
 
 template <int BM, int BN, int TM, int TN>
 __global__ __launch_bounds__(256) void gemm_prod(
-    const int* __restrict__ A,        // [M, K/4] знакові байти a (4 на int32)
-    const int* __restrict__ B,        // [N, K/8] беззнакові напівбайти q (8 на int32)
-    const float* __restrict__ Sa_sum, // [M, NG] знакові суми a по групі
-    const float* __restrict__ Sw,     // [N, NG] масштаби ваг
-    const float* __restrict__ Zp,     // [N, NG] нульові точки (0..15)
-    const float* __restrict__ Sa,     // [M, NG] масштаб активацій на групу
+    const int* __restrict__ A,        // [M, K/4] signed bytes a (4 per int32)
+    const int* __restrict__ B,        // [N, K/8] unsigned nibbles q (8 per int32)
+    const float* __restrict__ Sa_sum, // [M, NG] signed sums of a over the group
+    const float* __restrict__ Sw,     // [N, NG] weight scales
+    const float* __restrict__ Zp,     // [N, NG] zero points (0..15)
+    const float* __restrict__ Sa,     // [M, NG] activation scale per group
     float* __restrict__ C, int M, int N, int K) {
   const int K4 = K / 4, K8 = K / 8, NG = K / GS;
   const int tid = threadIdx.x;
@@ -96,11 +96,11 @@ __global__ __launch_bounds__(256) void gemm_prod(
   const int rowsB = nthr / W4_B;     // 256 / 4 = 64
   const int PB_4 = (BN * WORDS_RAW / nthr) / 4; // (64 * 16 / 256) / 4 = 1
 
-  // Буфери LDS:
-  // sA: одинарний буфер активацій [128][34] * 4 Б = 17 408 Б
-  // sB: подвійний буфер розпакованих ваг 2 * [64][34] * 4 Б = 17 408 Б
-  // Масштаби та суми: sSa_sum (512 Б), sSa (512 Б), sSw (512 Б), sZps (512 Б) = 2 048 Б
-  // Загальний бюджет LDS: 17408 + 17408 + 2048 = 36 864 Б (36.0 КБ) -> 1 блок на CU (LDS CU = 64 КБ).
+  // LDS buffers:
+  // sA: single activation buffer [128][34] * 4 B = 17408 B
+  // sB: double buffer of unpacked weights 2 * [64][34] * 4 B = 17408 B
+  // Scales and sums: sSa_sum (512 B), sSa (512 B), sSw (512 B), sZps (512 B) = 2048 B
+  // Total LDS budget: 17408 + 17408 + 2048 = 36864 B (36.0 KB) -> 1 block per CU (LDS CU = 64 KB).
   __shared__ __align__(8) int sA[BM][WORDS + 2];
   __shared__ __align__(8) int sB[2][BN][WORDS + 2];
   __shared__ float sSa_sum[BM], sSa[BM];
@@ -114,7 +114,7 @@ __global__ __launch_bounds__(256) void gemm_prod(
 
   int4v ra[PA_4 > 0 ? PA_4 : 1], rb[PB_4 > 0 ? PB_4 : 1];
 
-  // Початкове завантаження групи 0 в LDS
+  // Initial load of group 0 into LDS
 #pragma unroll
   for (int k = 0; k < PA_4; ++k) {
     int r = tid / W4_A + k * rowsA, w = (tid % W4_A) * 4, m = m0 + r;
@@ -152,7 +152,7 @@ __global__ __launch_bounds__(256) void gemm_prod(
   for (int g = 0; g < NG; ++g) {
     const int cur = g & 1, nxt = cur ^ 1;
 
-    // Випереджальне читання (prefetch) наступної групи g + 1 у регістри
+    // Read-ahead (prefetch) of the next group g + 1 into registers
     if (g + 1 < NG) {
       __builtin_amdgcn_s_setprio(1);
 #pragma unroll
@@ -170,7 +170,7 @@ __global__ __launch_bounds__(256) void gemm_prod(
       __builtin_amdgcn_s_setprio(0);
     }
 
-    // Обчислення dot product для поточної групи g
+    // Dot product computation for the current group g
     int acc[TM][TN];
 #pragma unroll
     for (int i = 0; i < TM; ++i)
@@ -205,7 +205,7 @@ __global__ __launch_bounds__(256) void gemm_prod(
       }
     }
 
-    // Запис випереджально зчитаних даних наступної групи g + 1 в LDS
+    // Write the prefetched data of the next group g + 1 into LDS
     if (g + 1 < NG) {
       __syncthreads();
 #pragma unroll
@@ -260,7 +260,7 @@ int main(int argc, char** argv) {
   int N = argc > 3 ? atoi(argv[3]) : 17408;
   int K4 = K / 4, K8 = K / 8, NG = K / GS;
   hipDeviceProp_t p; (void)hipGetDeviceProperties(&p, 0);
-  printf("пристрій: %s   M=%d K=%d N=%d (W4A8: знакові байти x знакові напівбайти + нульові точки)\n",
+  printf("device: %s   M=%d K=%d N=%d (W4A8: signed bytes x signed nibbles + zero points)\n",
          p.name, M, K, N);
 
   std::vector<int> hA((long)M * K4), hB((long)N * K8);
@@ -287,7 +287,7 @@ int main(int argc, char** argv) {
       hZp[(long)n * NG + g] = (float)(rand() % 16);
     }
 
-  // Похідні суми: Sa_sum по (рядок, група)
+  // Derived sums: Sa_sum over (row, group)
   for (int m = 0; m < M; ++m)
     for (int g = 0; g < NG; ++g) {
       long s = 0;
@@ -319,7 +319,7 @@ int main(int argc, char** argv) {
     gemm_prod<128, 64, 8, 4><<<grd, blk>>>(dA, dB, dSa_sum, dSw, dZp, dSa, dC, M, N, K);
   hipEventRecord(e1); hipEventSynchronize(e1);
   float ms = 0; hipEventElapsedTime(&ms, e0, e1); ms /= 20;
-  printf("  W4A8 (знаковий, групові масштаби + одинарний sA): %7.3f мс  %6.2f ТОпс\n", ms,
+  printf("  W4A8 (signed, group scales + single sA): %7.3f ms  %6.2f TOPS\n", ms,
          2.0 * M * N * K / (ms / 1e3) / 1e12);
 
   std::vector<float> hC((long)M * N);
@@ -353,9 +353,9 @@ int main(int argc, char** argv) {
     double got = hC[(long)m * N + n];
     if (fabs(got - ref) / (fabs(ref) + 1e-3) > 1e-4) {
       ++bad;
-      printf("  РОЗБІЖНІСТЬ m=%d n=%d: %.5f проти %.5f\n", m, n, got, ref);
+      printf("  MISMATCH m=%d n=%d: %.5f vs %.5f\n", m, n, got, ref);
     }
   }
-  printf("  правильність: %s\n", bad ? "ПОМИЛКА" : "збігається з прямим рахунком");
+  printf("  correctness: %s\n", bad ? "ERROR" : "matches direct computation");
   return bad ? 1 : 0;
 }

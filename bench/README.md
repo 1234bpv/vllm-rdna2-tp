@@ -89,9 +89,11 @@ records use them. The English command-line names (`--base-url`, `--streams`,
 aliases of the original Ukrainian names (`--baza`, `--potokiv`, `--dovzhyna`,
 `--blokiv`, `--vyhid`, `--mitka`, `--zerno`, `--mezha-zapytu-s`). Both work.
 
-Prompt texts in `compat-prompts.py`, `needle.py` and `moe-speed2.py` are in
-Ukrainian on purpose. They are the measured input: changing them changes the
-token counts and the result.
+Prompt texts in `compat-prompts.py`, `needle.py` and `moe-speed2.py` are the
+measured input: changing them changes the token counts and the result. They are in
+English. The measurements in [results/](../results/) were taken with the earlier
+Ukrainian prompts, so the same settings now give a different length in tokens, and
+new runs of these scripts are not directly comparable with those records.
 
 ## Why not "words per second"
 

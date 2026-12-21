@@ -107,6 +107,10 @@ The latency is recorded and not judged.
 
 ## Running server, Qwen3.8-27B
 
+These runs used the Ukrainian perplexity text and the Ukrainian prompts of `bench/needle.py`. The
+text was later removed with its check, and the prompts were replaced with English ones; the
+numbers below stay as the record of what was run.
+
 | Check | Run 1 | Run 2 | Limit |
 |---|---|---|---|
 | `scripts/smoke-test.py` | passed, 23 prompt tokens | passed | pass |

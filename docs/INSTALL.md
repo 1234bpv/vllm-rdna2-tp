@@ -11,7 +11,7 @@ This guide goes from a clean Linux system to a running server. `README.md` has t
 | GPUs | RX 6800 + RX 6800 XT (gfx1030) | Other gfx1030 cards were not tested. Other RDNA2 chips (gfx1031 and later) are not expected to work with these settings |
 | OS | Kubuntu 24.04, Linux 6.8 | Linux only. On another distribution `doctor.sh` warns, and the commands below may need changes |
 | ROCm | 7.2.4, without DKMS | Uses the in-kernel `amdgpu` driver |
-| Python | 3.12 | 3.10–3.14 are accepted with a warning |
+| Python | 3.12 | 3.10-3.14 are accepted with a warning |
 | System packages | `git`, `g++`, `make`, `curl`, `python3.12`, `python3.12-dev`, `python3.12-venv` | |
 | Rust | Not needed | The Rust extensions of vLLM are optional, and without a compiler the build skips them. No preset uses them |
 | Disk | | See [the table of models](#4-download-a-model). The virtual environment comes on top: PyTorch alone is a 6.2 GB download |
@@ -58,7 +58,7 @@ timeout 120 scripts/doctor.sh --pre    # check the system; nothing is changed
 | `rocm-version` | | not 7.2 |
 | `hipcc` | `$ROCM_PATH/bin/hipcc` is missing | |
 | `gpu-count` | no gfx1030 device | one device, or other gfx103x devices too |
-| `python` | no Python 3.10–3.14 | not 3.12 |
+| `python` | no Python 3.10-3.14 | not 3.12 |
 | `build-tools` | `git`, `g++` or `make` is missing | |
 | `python-dev` | `Python.h` is missing | |
 | `ram` | | below 32 GiB |

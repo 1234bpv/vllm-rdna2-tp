@@ -1,6 +1,6 @@
 # Related work
 
-Other public projects that run LLMs on gfx1030 or that exchange data through host memory. This list comes from a search in November 2026, and it may be incomplete.
+Other public projects that run LLMs on gfx1030 or that exchange data through host memory. This list comes from searches in November and December 2026, and it may be incomplete.
 
 **The numbers are self-reported by each project and were not reproduced here.** Conditions differ. In particular, the PRO V620 has the same chip as the tested cards, but 32 GB of memory and 72 CUs, while the RX 6800 has 16 GB and 60 CUs.
 
@@ -15,7 +15,16 @@ Other public projects that run LLMs on gfx1030 or that exchange data through hos
 | [Kmic-68/llama.cpp, PR 12](https://github.com/Kmic-68/llama.cpp/pull/12) | The closest method: exchange through a host flag without P2P, but on NVIDIA P100 with CUDA | | Yes, on other hardware and another engine | pp512 +20 %, tg256 +2 % |
 | [warpfront/hipfire](https://github.com/warpfront/hipfire) | Own engine in Rust. RDNA2 marked as unvalidated | | No | RDNA3 and RDNA4 only |
 
-**Papers.** [CoMoE, arXiv:2610.09424](https://arxiv.org/abs/2610.09424) routes the token exchanges of MoE expert parallelism through host memory on 8 × RTX 5090 without P2P. This is not the dense all-reduce of tensor parallelism. No papers about LLMs on RDNA2 were found on arXiv or through web search of ACM and IEEE; dblp and the ACM and IEEE sites could not be searched directly.
+**Papers and engines.** The descriptions come from the publications themselves; nothing was reproduced here.
+
+- **Exchange through host memory.** llama.cpp has had an all-reduce for TP on two GPUs without NVLink since May 2026 ([PR 22299](https://github.com/ggml-org/llama.cpp/pull/22299)): one kernel passes the data through pinned host memory and waits on a flag there. Since September 2026 it is also enabled for ROCm ([PR 27825](https://github.com/ggml-org/llama.cpp/pull/27825)). There the exchange number is a kernel argument; here it is stored in memory, so that the kernel can be replayed inside a captured HIP graph. [HFReduce](https://arxiv.org/abs/2408.14158) copies data to host memory and sums it on the CPU, for training on PCIe A100 nodes. [CoMoE](https://arxiv.org/abs/2610.09424) routes the token exchanges of MoE expert parallelism through host memory on 8 × RTX 5090 without P2P. This is not the dense all-reduce of tensor parallelism.
+- **Cheaper all-reduce.** [Flash Communication](https://arxiv.org/abs/2412.04964) and [Echo](https://arxiv.org/abs/2610.14277) compress the messages, [SiFAR](https://arxiv.org/abs/2607.08973) removes separate synchronization with double buffers, and [SCIN](https://arxiv.org/abs/2603.28239) moves the summation into the switch. They are designed for GPUs with NVLink or P2P over PCIe.
+- **Kernels for 4-bit weights.** [QServe](https://arxiv.org/abs/2405.04532) (W4A8 with a 4-bit KV cache), [LiquidGEMM](https://arxiv.org/abs/2509.01229) (W4A8) and [COMET](https://arxiv.org/abs/2410.12168) (W4A4) use the tensor units of NVIDIA GPUs. [T-MAC](https://arxiv.org/abs/2407.00088) uses lookup tables on CPUs.
+- **Speculative decoding of hybrid models.** Rejected draft tokens cannot simply be dropped from a recurrent state: [SGLang](https://pytorch.org/blog/hybrid-models-meet-sglang-more-than-full-attention/), [TreeWY](https://arxiv.org/abs/2608.20961) and [HybridSpec](https://arxiv.org/abs/2611.04055) keep copies or snapshots of it. Known defects ([transformers PR 45513](https://github.com/huggingface/transformers/pull/45513), [vLLM PR 51508](https://github.com/vllm-project/vllm/pull/51508)) concern one process. [vLLM PR 44698](https://github.com/vllm-project/vllm/pull/44698) deals with ranks under pipeline parallelism that do not receive the number of accepted tokens, and [vLLM PR 49027](https://github.com/vllm-project/vllm/pull/49027) with TP ranks that disagree on running the draft head near the window limit. The defect described in [ARCHITECTURE.md](ARCHITECTURE.md) is a divergence of the recurrent state between TP ranks caused by the random generator.
+- **Performance models.** The performance analysis of this project builds on the [roofline model](https://doi.org/10.1145/1498765.1498785), applied to LLM inference in [this survey](https://arxiv.org/abs/2402.16363), and adds the cost of exchanges under TP.
+- **TP on consumer AMD cards.** [dual-radeon-vllm](https://github.com/cadamcat/dual-radeon-vllm) runs vLLM with TP=2 on two RDNA3 cards without P2P over the standard RCCL. [ALU](https://github.com/FaisalBiyari/ALU), a set of vLLM kernels for gfx1030, requires P2P for TP by default.
+
+No papers about LLMs on RDNA2 were found on arXiv or through web search of ACM and IEEE; dblp and the ACM and IEEE sites could not be searched directly.
 
 **Upstream.** [vLLM PR 52391](https://github.com/vllm-project/vllm/pull/52391) proposed RDNA2 work and was closed by its author without merge and without a review by the code owners, so it says nothing about the view of vLLM on this target.
 
