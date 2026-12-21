@@ -176,7 +176,7 @@ Prefill still slows down with the prompt length, because the cost of attention g
 Qwen3.8-27B has an MTP head that drafts 2 tokens, and the full model verifies them in one step. With sampling at temperature 1.0, generation in Ukrainian broke: 0 of 16 runs were good with MTP,
 16 of 16 without it.
 
-A draft token is accepted at random, and each TP rank had its own generator, so the ranks accepted different numbers of tokens on 23.0 % of steps. The 48 linear-attention layers advanced their
+A draft token is accepted at random. Each TP rank samples on its own and relies on the same seed, but the PyTorch generator kernels on HIP split the sequence by the number of compute units, and the two cards differ (60 and 72): the same seed gave different values for 75.3 % of a tensor. So the ranks accepted different numbers of tokens on 23.0 % of steps. A pair of identical cards may not show the defect; this was not tested. The 48 linear-attention layers advanced their
 recurrent state by that number before the ranks exchanged the chosen tokens. A KV cache survives such a mismatch, because rejected positions are overwritten. A recurrent state does not, because
 it accumulates. The fix sends the chosen tokens between the ranks before the state is advanced: 16 of 16 good runs. Greedy decoding hid the bug, because it does not use the random generator.
 
@@ -200,7 +200,7 @@ driver and freeze the machine. `VLLM_ROCM_NO_SIGKILL=1` (default) skips forced k
 
 ## What did not work
 
-- **Profiler attribution.** Collectives looked like 49 % of decode time under RCCL; removing them, with the host all-reduce in place, showed 8 %. Two optimizations were built on the wrong diagnosis.
+- **Profiler attribution.** Collectives looked like 49 % of decode time under RCCL; removing them, with the host all-reduce in place, showed 8 %. Two changes were built on the wrong diagnosis.
 - **vLLM's skinny GEMMs** compute wrong results on gfx1030. The cause is unknown.
 - **W4A4** is fast but costs too much accuracy.
 - **MTP with several streams.** A kernel for up to 8 rows (`skinny_int4_ext`) removed the loss with 2 streams, where a step has 6 tokens. With 4 streams a step has 12 tokens, so each W4A16 linear layer runs twice per step, which is the likely cause of the smaller gain there. On an agent workload with 4 clients the gain is 5.6 %.

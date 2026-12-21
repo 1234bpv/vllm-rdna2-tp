@@ -109,7 +109,7 @@ Compare with `./serve.sh PRESET --print-command`, and then:
 | Do you measure with `usage` tokens over one shared time window? | Stream fragments and per-thread timers mislead. Use `bench/kv-concurrency.py` |
 | Are you profiling under full CUDA graphs? | Profiles were up to four times too large in that mode. Confirm with an A/B of a switch |
 
-Leave the attention backend at `TRITON_ATTN`, as `serve.sh` passes it: `ROCM_ATTN` takes an unoptimized branch on gfx1030. Do not trust one run of a benchmark.
+Leave the attention backend at `TRITON_ATTN`, as `serve.sh` passes it: `ROCM_ATTN` takes a branch that is not adapted for gfx1030. Do not trust one run of a benchmark.
 
 ## Out of memory
 

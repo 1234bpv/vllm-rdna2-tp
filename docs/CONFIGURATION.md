@@ -60,7 +60,7 @@ Each of these has a reason:
 
 - `--disable-custom-all-reduce` keeps vLLM's own fast path off. It assumes direct access to the other card (KI-4). The host all-reduce of this fork still works.
 - `--dtype float16` is required, because RDNA2 has no bf16 instructions (KI-3).
-- `--attention-backend TRITON_ATTN` selects the optimized path; `ROCM_ATTN` takes an unoptimized branch on gfx1030.
+- `--attention-backend TRITON_ATTN` selects the path with the kernels adapted for gfx1030; `ROCM_ATTN` takes a branch that is not adapted for it.
 - `--shutdown-timeout 60` keeps upstream from killing workers at once (KI-2).
 
 IDs such as KI-2 refer to [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
