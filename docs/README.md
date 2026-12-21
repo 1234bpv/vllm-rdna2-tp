@@ -11,7 +11,7 @@
 | [KNOWN_ISSUES.md](KNOWN_ISSUES.md) | Open problems, workarounds and what was fixed |
 | [TROUBLESHOOTING.md](TROUBLESHOOTING.md) | What to do when something fails: start, first request, wrong output, speed, memory, stuck processes |
 | [RELATED_WORK.md](RELATED_WORK.md) | Other public projects on gfx1030 |
-| [notes/README.md](notes/README.md) | Working notes in Ukrainian: the history of measurements and decisions |
+| [notes/README.md](notes/README.md) | Working notes: the history of measurements and decisions |
 
 Next to the code:
 

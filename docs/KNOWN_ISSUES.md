@@ -5,7 +5,7 @@ Status of version 0.1.0 on the reference machine. All of this was observed on on
 - **open**: no fix. A workaround may exist.
 - **worked around**: a default setting of this release avoids the problem; the underlying defect remains.
 
-Sources are files under [`docs/notes/`](notes/README.md), in Ukrainian. `known-defects` stands for `notes/measurements/known-defects.md`, and `mtp-notes` for
+Sources are files under [`docs/notes/`](notes/README.md). `known-defects` stands for `notes/measurements/known-defects.md`, and `mtp-notes` for
 `notes/measurements/mtp-notes.md`. What to do when something fails is in [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
 
 ## Every user

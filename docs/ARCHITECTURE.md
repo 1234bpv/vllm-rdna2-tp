@@ -1,7 +1,7 @@
 # Architecture: what this fork changes in vLLM and why
 
 The fork is one patch against vLLM `c296851a7d`: 90 files, 29 of them new (`patches/MODIFIED_FILES.txt`). Everything is behind checks for gfx10 or
-behind environment switches, listed in [SWITCHES.md](SWITCHES.md). The code comments in the patch are in Ukrainian and refer to the working notes.
+behind environment switches, listed in [SWITCHES.md](SWITCHES.md). The code comments in the patch refer to the working notes.
 Measurements below were taken on one RX 6800 or on the RX 6800 + RX 6800 XT pair at 1600 MHz; dates and sources are in
 [docs/notes/](notes/README.md).
 
