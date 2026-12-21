@@ -1,6 +1,6 @@
 # MTP: mechanics, limitations and flaws
 
-A summary of memory records for 02.09–15.09.2026. Answers the question: **what
+A summary of memory records for 02.09-15.09.2026. Answers the question: **what
 does MTP speculation break, under what conditions and why.**
 
 Performance numbers are NOT duplicated here - they are in
@@ -18,8 +18,8 @@ seeds, `max_tokens=2000`, `enable_thinking=false`.
 | MTP enabled (`SPEC_N=2`) | **0** |
 | MTP disabled | **16** |
 
-Form of the breakdown: half of the runs stop at 20–100 tokens with a fragment
-(49–236 characters), the other half grinds to the limit with "scatter" - one character per
+Form of the breakdown: half of the runs stop at 20-100 tokens with a fragment
+(49-236 characters), the other half grinds to the limit with "scatter" - one character per
 line. Word corruption: "Hermiony **hreynnier**", "**sviii** svit".
 Both AWQ and UD-Q5_K_XL gave 16 of 16 without MTP, that is, there is no difference at all between 4 and 5 bits in
 direct generation.
@@ -127,7 +127,7 @@ At n=4 (`max_seqlen_q = 5`) it coincides with `BLOCK_Q = 5` and everything works
 
 | configuration | tok/s | step | accepted per step |
 |---|---:|---:|---:|
-| without MTP | 17.48 | — | — |
+| without MTP | 17.48 | - | - |
 | MTP n=2, default block | 26.58 | 108.5 ms | 2.90 |
 | **MTP n=4 + `BLOCK_M=32`** | **30.61** | **133.3 ms** | **4.08** |
 
@@ -236,8 +236,8 @@ streams. Sources that show this:
 * `configs/mode-threads.sh` (documented 02.09.2026): "4 streams, WITHOUT
   speculation: 32.7 / 93.4 tok/s" - per stream and total;
 * vLLM's own counter `Avg generation throughput` on a live server
-  04.09: steady 74–97.9 tok/s.
+  04.09: steady 74-97.9 tok/s.
 
 **Conclusion:** MTP and multi-streaming are two DIFFERENT modes, each with its own
 ceiling, not addends. They can be compared only at the same prompt
-length, and the crossover lies somewhere at 44–88 thousand tokens.
+length, and the crossover lies somewhere at 44-88 thousand tokens.

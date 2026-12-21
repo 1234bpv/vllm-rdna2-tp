@@ -23,7 +23,7 @@ Infinity Cache; the results are not the end-to-end bandwidth of all model layers
 
 Kernel names from the profiler confirmed the parameter choice of the installed
 library. Runtime multi_processor_count=30 (WGP, not 60 physical CU).
-N1: YTILE2/UNRL4; N2: 2/2. N3–5: 4/1 for qkv7168, gate_up17408,
+N1: YTILE2/UNRL4; N2: 2/2. N3-5: 4/1 for qkv7168, gate_up17408,
 GDN8192; the old 4096 stay at 2/4. This is a concrete difference of paths,
 but its contribution to time still has to be checked.
 
@@ -58,7 +58,7 @@ those checked. The duplicate 4/1 differs from the baseline by less than 0.1%;
 no speed-up ≥5%, let alone ≥15%, was found. Reducing YTILE to 2
 slows down these shapes, raising UNRL to 2 with YTILE4 is also worse.
 
-On the historical shape 4096 the choice 4/1 reduces time 0.069327→0.041288 ms
+On the historical shape 4096 the choice 4/1 reduces time 0.069327->0.041288 ms
 (≈40.4%, speed ≈+67.9%). So the dispatcher choice 2/4 explains a considerable
 part of the large N4/N1 specifically for the old shape. This is **not** fulfilment of Ts10
 for the actual gated qkv and gate_up. The difference in shapes and kernel choice explains

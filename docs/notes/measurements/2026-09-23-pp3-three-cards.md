@@ -8,14 +8,14 @@ largest context that fits is.
 **What follows from it.**
 
 * Aggregate prefill saturates at **≈410 tokens/s** already with two streams
-  (1 stream — 356.6; 2 — 413.3; 4 — 402.4). For comparison, TP=2 on two
-  cards, one request of 125 000 — ≈277 tokens/s.
-* Aggregate decode: **10.5 → 21.1 → 22.8 tokens/s**. It scales from 1 to 2 and
+  (1 stream - 356.6; 2 - 413.3; 4 - 402.4). For comparison, TP=2 on two
+  cards, one request of 125 000 - ≈277 tokens/s.
+* Aggregate decode: **10.5 -> 21.1 -> 22.8 tokens/s**. It scales from 1 to 2 and
   hardly grows from 2 to 4.
 * The bottleneck is the third stage (`0b`, PCIe 2.0 x1): in prefill it is
   loaded at 95 % against 82 % and 69 % on the other two. The layer split is
   the default, `[21,22,21]`, and on the third stage there is also `lm_head`.
-* Capacity: **323 blocks of 3040 tokens at `UTIL=0.97`** (TP=2 — 229):
+* Capacity: **323 blocks of 3040 tokens at `UTIL=0.97`** (TP=2 - 229):
   3 requests of 262 144 or 6 of 125 000 at once, up to 963 680 cache tokens
   for one request (the model is designed for 262 144). But at `UTIL=0.97` four
   simultaneous prefills bring down the third stage with OOM, the working value is
@@ -31,31 +31,31 @@ re-measure: both the stage exchange and, possibly, the bottleneck will change.
 ## Conditions
 
 * Weights `Qwen3.8-27B-AWQ`, PP=3 TP=1, `HIP_VISIBLE_DEVICES=0,1,2`. Stages:
-  1 — `04:00.0` RX 6800 with the display; 2 — `07:00.0` RX 6800 XT;
-  3 — `0b:00.0` RX 6800 on PCIe 2.0 x1 through the chipset.
+  1 - `04:00.0` RX 6800 with the display; 2 - `07:00.0` RX 6800 XT;
+  3 - `0b:00.0` RX 6800 on PCIe 2.0 x1 through the chipset.
 * **Transfer between stages through RAM and gloo** (`VLLM_PP_HOST_TRANSFER=1`,
-  fork): RCCL does not launch kernels on the third card — there are no PCIe
+  fork): RCCL does not launch kernels on the third card - there are no PCIe
   atomic operations (`known-defects.md`, section on the third card). The copies are synchronous.
 * Production variables, except incompatible ones: KV `int4_per_token_head`, W4A8 256 with
   tile 8, int8 head, UVA for embeddings, chunk 8192, long prefill
   threshold 2048, `min_p` floor 0.05. Disabled: KV offload, vision,
   parsers, REASONEND. `--no-async-scheduling`, pipeline micro-batches
   (enabled by default), `CTX=262144`, `MAXSEQ=8`, answer 256 tokens.
-* Prompts with different seeds — the prefix cache does not help.
-* 1 and 2 streams — `UTIL=0.97` (323 blocks), 4 streams — `UTIL=0.93`
+* Prompts with different seeds - the prefix cache does not help.
+* 1 and 2 streams - `UTIL=0.97` (323 blocks), 4 streams - `UTIL=0.93`
   (284 blocks; at `0.97` it crashes, see below). `UTIL` does not affect
   speed (`project notes`).
 * The measurement script is `tests/tools/pp3-sweep.sh` (one bring-up for several points, limit
   60 min), the sensor log is `tests/tools/thermal-log.sh` (step 2 s),
   the summary is `tests/tools/thermal-summary.py`.
 * ⚠️ Known defect A4 (`known-defects.md`): with TP=1 the W4A16 splitting on
-  `down_proj` (K=17408) goes at one launch per token — decode may be
+  `down_proj` (K=17408) goes at one launch per token - decode may be
   understated precisely because of TP=1, not because of the pipeline.
 
 ## Speed
 
-Aggregate prefill — the sum of prompt tokens / time to the LAST first token.
-Aggregate decode — in the window where all streams generate (`kv-concurrency.py`).
+Aggregate prefill - the sum of prompt tokens / time to the LAST first token.
+Aggregate decode - in the window where all streams generate (`kv-concurrency.py`).
 
 | streams | prefill per stream, tokens/s | **aggregate prefill, tokens/s** | last first token, s | decode per stream, tokens/s | **aggregate decode, tokens/s** | peak blocks | preemptions |
 |---:|---|---:|---:|---|---:|---:|---:|
@@ -68,7 +68,7 @@ The records are in `work/dani/kv-concurrency.jsonl`, stage `pp3-27b-3karty`,
 tokens, 256 of output).
 
 **For comparison (not the same conditions):** TP=2 on two cards, 27B-AWQ,
-one request of 125 000 with threshold 2048 — 451 s, that is, ≈277 tokens/s
+one request of 125 000 with threshold 2048 - 451 s, that is, ≈277 tokens/s
 (`2026-09-23-long-prefill-threshold-27b.md`). TP=2 decode at a short
 context is 32-34 tokens/s (`perf-numbers.md`); there is no TP=2 decode measurement at
 125 000 in the records.
@@ -76,7 +76,7 @@ context is 32-34 tokens/s (`perf-numbers.md`); there is no TP=2 decode measureme
 **What is visible.**
 
 * Three cards in a pipeline give on one long prompt +29 % prefill against
-  two with tensor parallelism, and with two or more streams — +45-49 %.
+  two with tensor parallelism, and with two or more streams - +45-49 %.
 * Pipeline decode on one stream is three times slower than TP=2 at a short
   context: each token passes three stages sequentially, each transition
   is two synchronous copies through RAM. An additional stream almost doubles the sum
@@ -115,7 +115,7 @@ died. Card memory grows with the number of streams beyond the profiled peak:
 |---:|---:|---:|---:|
 | 1 (`0.97`) | 14.76 | 14.21 | 16.20 |
 | 2 (`0.97`) | 15.33 | 14.86 | 16.77 |
-| 4 (`0.97`) | 17.00 | 16.71 | 17.14 → OOM |
+| 4 (`0.97`) | 17.00 | 16.71 | 17.14 -> OOM |
 | 4 (`0.93`) | 16.16 | 15.75 | 17.00 |
 
 Profiling measures one batch, while the pipeline keeps several in flight. At
@@ -174,7 +174,7 @@ stays at 1559-1600 MHz (ceiling `SCLK_MAX=1600`), load 95 %.
 * We do not take the board temperature `SYSTIN` (15-21 °C, falls under load) as an
   indicator: it is below room temperature and moves the opposite way.
 * The processors and NVMe stay far from the limits. The case fans go
-  from ~820 rpm at idle without a model to ~1650 in prefill — twice as much; an already
+  from ~820 rpm at idle without a model to ~1650 in prefill - twice as much; an already
   loaded model without requests keeps them at ~1270.
 
 ## Caveats
@@ -182,5 +182,5 @@ stays at 1559-1600 MHz (ceiling `SCLK_MAX=1600`), load 95 %.
 * The 4-stream point comes from a different bring-up (`UTIL=0.93`, warm compilation) than
   1 and 2. Speed does not depend on this, capacity does (table).
 * The stage exchange is synchronous through RAM; on a processor root port with RCCL
-  the figures will be different — first of all decode.
+  the figures will be different - first of all decode.
 * Each point is one run.

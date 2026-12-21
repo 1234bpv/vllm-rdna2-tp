@@ -15,10 +15,10 @@ a claim contradicts our measurement, the measurement should be believed.
 ---
 
 ### 📌 Note on the methodology of the report:
-* **[From the document: Section X.X]** — direct statements, numeric constants, rules and hardware formulations straight from the official AMD ISA documentation.
-* **[Microarchitectural clarification]** — parameters of the specific Navi 21 die (gfx1030 / RX 6800), which are part of the physical implementation of the chip but go beyond the abstract specification of the ISA binary encoding.
-* **[Conclusions and recommendations for GEMM]** — analytical conclusions about the causes of the kernel's performance limitation (efficiency ~29%) and the levers for raising performance to the theoretical limit of 98.3 TOPS.
-* If a certain parameter is absent from the ISA reference — it is stated directly: *"not found in the document"*.
+* **[From the document: Section X.X]** - direct statements, numeric constants, rules and hardware formulations straight from the official AMD ISA documentation.
+* **[Microarchitectural clarification]** - parameters of the specific Navi 21 die (gfx1030 / RX 6800), which are part of the physical implementation of the chip but go beyond the abstract specification of the ISA binary encoding.
+* **[Conclusions and recommendations for GEMM]** - analytical conclusions about the causes of the kernel's performance limitation (efficiency ~29%) and the levers for raising performance to the theoretical limit of 98.3 TOPS.
+* If a certain parameter is absent from the ISA reference - it is stated directly: *"not found in the document"*.
 
 ---
 
@@ -32,7 +32,7 @@ a claim contradicts our measurement, the measurement should be believed.
   * Each bank is an independently addressed dual-port RAM module (1 read / 1 write per cycle).
 
 ### 1.2. Wave (Wave32) access phases for different instructions
-* **[From the document: Section 10.1–10.3 / Section 12.5 "DS Instructions"]**:
+* **[From the document: Section 10.1-10.3 / Section 12.5 "DS Instructions"]**:
   * A wave's access to LDS is performed in **phases**. In each phase the LDS crossbar can serve up to 32 independent 32-bit accesses (one DWORD per bank of the 32 banks).
   * **`ds_read_b32`** (32 bits per lane):
     * Wave32 reads 32 × 1 DWORD = 32 accesses.
@@ -80,7 +80,7 @@ a claim contradicts our measurement, the measurement should be believed.
   * Each physical SIMD32 unit in RDNA 2 contains **1024 physical vector 32-bit registers per lane**.
   * The total physical size of the VGPR file of one SIMD32 is:
     $$1024 \text{ entries} \times 32 \text{ lanes} \times 4 \text{ bytes} = 128\text{ KiB per SIMD32}$$
-  * Since a WGP contains 4 SIMD32 units, the total vector register size per WGP is 512 KiB (for all 30 WGPs of the RX 6800 card — 15.36 MiB of VGPRs).
+  * Since a WGP contains 4 SIMD32 units, the total vector register size per WGP is 512 KiB (for all 30 WGPs of the RX 6800 card - 15.36 MiB of VGPRs).
 
 ### 2.2. Register allocation step (Allocation Granularity)
 * **[From the document: Section 3.1 / Section 4.1]**:
@@ -98,13 +98,13 @@ a claim contradicts our measurement, the measurement should be believed.
 | VGPRs used per wave | Allocated in hardware | Waves per SIMD32 | Theoretical occupancy |
 | :---: | :---: | :---: | :---: |
 | $\le 64$ | 64 | **16** | 100% (maximum) |
-| 65 – 80 | 80 | **12** | 75% |
-| 81 – 96 | 96 | **10** | 62.5% |
-| 97 – 112 | 112 | **9** | 56.25% |
-| 113 – 128 | 128 | **8** | 50% |
-| 129 – 160 | 160 | **6** | 37.5% |
-| 161 – 208 | 208 | **4** | 25% |
-| 209 – 256 | 256 | **4** | 25% |
+| 65 - 80 | 80 | **12** | 75% |
+| 81 - 96 | 96 | **10** | 62.5% |
+| 97 - 112 | 112 | **9** | 56.25% |
+| 113 - 128 | 128 | **8** | 50% |
+| 129 - 160 | 160 | **6** | 37.5% |
+| 161 - 208 | 208 | **4** | 25% |
+| 209 - 256 | 256 | **4** | 25% |
 
 ---
 
@@ -129,7 +129,7 @@ a claim contradicts our measurement, the measurement should be believed.
 * **[From the document: Section 3.2 / Section 4.4]**:
   * **YES, at the level of asynchronous overlap (Latency Hiding).**
   * A single wave can issue a vector memory read instruction (`buffer_load`) or an LDS read (`ds_read`), and already on the next cycle issue independent VALU or SALU instructions without waiting for the memory to complete, until it meets an explicit wait instruction `s_waitcnt`.
-  * **[The document states absence]**: There is **no** superscalar issue of several instructions *in one and the same cycle for one wave* (for example, a simultaneous dual issue of two VALU in 1 cycle — VOPD) in RDNA 2 (it appeared only in RDNA 3). Issue is strictly single-instruction (1 instruction / cycle / SIMD), but the pipelines overlap in time.
+  * **[The document states absence]**: There is **no** superscalar issue of several instructions *in one and the same cycle for one wave* (for example, a simultaneous dual issue of two VALU in 1 cycle - VOPD) in RDNA 2 (it appeared only in RDNA 3). Issue is strictly single-instruction (1 instruction / cycle / SIMD), but the pipelines overlap in time.
 
 ### 3.4. Number of waves to hide VALU latency
 * **[From the document: Section 2.3 / Section 6 "Vector ALU Operations"]**:
@@ -155,7 +155,7 @@ a claim contradicts our measurement, the measurement should be believed.
 ### 4.3. LDS access latency
 * **[From the document: Section 10]**:
   * An exact fixed number of pipeline latency cycles is not given in the ISA reference guide, since LDS access is asynchronous and regulated through `lgkmcnt`.
-  * **[Microarchitectural clarification / RGP Profile]**: The base latency of a conflict-free `ds_read_b32` read from instruction issue to availability of the result in a VGPR is approximately **16–20 cycles** (including passing through the queue, the crossbar, the memory read and the write-back into the VGPR). Each bank conflict adds +1 to +4 cycles of delay per phase.
+  * **[Microarchitectural clarification / RGP Profile]**: The base latency of a conflict-free `ds_read_b32` read from instruction issue to availability of the result in a VGPR is approximately **16-20 cycles** (including passing through the queue, the crossbar, the memory read and the write-back into the VGPR). Each bank conflict adds +1 to +4 cycles of delay per phase.
 
 ---
 
@@ -202,11 +202,11 @@ a claim contradicts our measurement, the measurement should be believed.
     * 1 cycle = 4 multiplications + 4 additions = 8 integer operations per lane per cycle.
     * For 32 lanes of one SIMD32 = **256 INT8 Ops / cycle**.
     * For 60 CU (120 SIMD32 units) of the RX 6800 card at a clock of 2.105 GHz:
-      $$120 \times 256 \times 2{,}105\text{ GHz} \approx \mathbf{64{,}66\text{ TOPS (base)}}\quad \text{to}\quad \mathbf{98{,}3\text{ TOPS (at Boost 2{,}25–2{,}4 GHz)}}.$$
+      $$120 \times 256 \times 2{,}105\text{ GHz} \approx \mathbf{64{,}66\text{ TOPS (base)}}\quad \text{to}\quad \mathbf{98{,}3\text{ TOPS (at Boost 2{,}25-2{,}4 GHz)}}.$$
   * **For `v_dot8_i32_i4`:**
     * 16 operations per lane = **512 INT4 Ops / cycle per SIMD32** (up to 196.6 TOPS).
   * **For `v_dot2_f32_f16`:**
-    * 4 operations (2 FMA) per lane = **128 FP16/FP32 Ops / cycle per SIMD32** (peak ~32–49 TFLOPS).
+    * 4 operations (2 FMA) per lane = **128 FP16/FP32 Ops / cycle per SIMD32** (peak ~32-49 TFLOPS).
 
 ### 5.4. Operand restrictions, the CLAMP modifier and the accumulator
 * **[From the document: Section 6.2 "Operand Restrictions"]**:
@@ -219,24 +219,24 @@ a claim contradicts our measurement, the measurement should be believed.
 
 ### 6.1. Cache levels in RDNA 2 (Navi 21 / RX 6800)
 * **[From the document: Section 2.1 / Section 8 "Vector Memory"]** and **[Microarchitectural clarification]**:
-  * **L0 Vector Cache (TCP — Texture/Vector Cache L0):**
+  * **L0 Vector Cache (TCP - Texture/Vector Cache L0):**
     * **16 KiB per WGP** (shared by the 4 SIMD32 within the WGP).
     * Cache line size: **128 bytes**. Intended for ultra-low latency of vector loads.
   * **L0 Scalar Cache (SQC / KCache):**
     * **16 KiB per WGP** for scalar SGPR data and instruction code.
-  * **L1 Cache (GL1 — Shader Array L1 Cache):**
+  * **L1 Cache (GL1 - Shader Array L1 Cache):**
     * **128 KiB per Shader Array** (unites a group of WGPs). Serves to aggregate requests and for inter-WGP coherence before going out to the global level.
   * **L2 Cache (GL2):**
     * **4 MiB total size** for the whole Navi 21 die, split across the memory controllers.
-  * **Infinity Cache (MALL — Memory Attached Last Level Cache):**
+  * **Infinity Cache (MALL - Memory Attached Last Level Cache):**
     * **128 MiB of on-die SRAM cache of ultra-high bandwidth** (over 1.2 TB/s), located between L2 and the 256-bit GDDR6 bus.
     * *[From the ISA document]*: Infinity Cache operates transparently for ISA instructions (it caches global memory addresses in hardware) and has no separate commands of its own in the assembler. Coherence control at the instruction level is performed by memory modifier bits:
-      * `GLC` (Globally Coherent) — bypasses/invalidates the L0 cache.
-      * `DLC` (Device Level Coherent) — provides coherence at the L1/L0 level.
-      * `SLC` (System Level Coherent) — bypasses L2/Infinity Cache for streaming data.
+      * `GLC` (Globally Coherent) - bypasses/invalidates the L0 cache.
+      * `DLC` (Device Level Coherent) - provides coherence at the L1/L0 level.
+      * `SLC` (System Level Coherent) - bypasses L2/Infinity Cache for streaming data.
 
 ### 6.2. Vector loads and request coalescing (Coalescing)
-* **[From the document: Section 8.1–8.3]**:
+* **[From the document: Section 8.1-8.3]**:
   * The hardware automatically coalesces the memory accesses of the 32 lanes of a wave into the minimum number of 128-byte transactions.
   * **Width of load instructions:**
     * `buffer_load_dword` (4 bytes per lane): 32 lanes = 128 bytes $\to$ **exactly 1 L0 cache line (100% efficiency)**.
@@ -248,11 +248,11 @@ a claim contradicts our measurement, the measurement should be believed.
 
 ## 7. Additional ISA mechanisms critical for GEMM speed
 
-### 7.1. Vector parallel primitives (DPP — Data-Parallel Primitives: DPP8 and DPP16)
+### 7.1. Vector parallel primitives (DPP - Data-Parallel Primitives: DPP8 and DPP16)
 * **[From the document: Section 6.5 "Data-Parallel Primitives" / Section 12.3]**:
   * **What it is:** A special modifier mode for VALU instructions that allows the ALU to read data from neighboring lanes of a wave directly through the ALU input crossbar.
   * **Latency:** **0 extra cycles (Zero Latency Overhead)**. The permutation happens "on the fly" during execution of the math operation itself.
-  * **DPP8:** Allows an arbitrary shuffle of elements within every group of eight lanes (lanes 0–7, 8–15, 16–23, 24–31) using 8 selectors of 3 bits each.
+  * **DPP8:** Allows an arbitrary shuffle of elements within every group of eight lanes (lanes 0-7, 8-15, 16-23, 24-31) using 8 selectors of 3 bits each.
   * **DPP16:** Supports cyclic shifts (`row_ror`, `row_rol`), linear shifts (`row_shr`, `row_shl`), mirroring (`row_mirror`) and broadcasting half of a row (`row_half_slm`).
   * **[Conclusion for GEMM]**: Allows exchanging weights or activations between the lanes of a wave during computation of reductions without storing to and rereading from LDS!
 
@@ -292,7 +292,7 @@ a claim contradicts our measurement, the measurement should be believed.
 > That is, the `LDS=1` flag has not been removed on RDNA2, and the path is available from HIP without
 > assembler.
 >
-> ⚠️ A price about which the document is silent: the correspondence of lanes to addresses is **rigid** —
+> ⚠️ A price about which the document is silent: the correspondence of lanes to addresses is **rigid** -
 > lane `i` writes at address `M0 + offset + i·4`. So the layout in LDS must
 > be contiguous, without row padding, and no XOR shuffling on write
 > is possible. This directly conflicts with lever 1 below: row padding and direct
@@ -314,7 +314,7 @@ Based on the RDNA 2 ISA rules, 5 main bottlenecks of the current kernel are iden
 1. Bank Conflicts  2. Register pressure        3. Pipeline breaks   4. Underloaded
 in `ds_read_b128`     (Occupancy < 4 waves)       due to `s_waitcnt`    waves (Wave Slots)
 (serialization     (too few waves to              (early waitcnt      (few waves =
-up to 4–8 cycles)  hide the 4-cycle VALU)         blocks SIMD)        idle compute units)
+up to 4-8 cycles)  hide the 4-cycle VALU)         blocks SIMD)        idle compute units)
 ```
 
 ### 📋 Levers for raising performance:
@@ -324,7 +324,7 @@ up to 4–8 cycles)  hide the 4-cycle VALU)         blocks SIMD)        idle com
    * **Solution:** Apply an XOR permutation of bank indices: $\text{Bank} = \text{Lane} \oplus (\text{Row} \pmod{32})$ or add 1 DWORD of padding to every tile row in LDS (for example, a 32×33 tile instead of 32×32).
 
 2. **Replacing `ds_write` with direct loading `buffer_load_dword ... lds`:**
-   * Load the data of matrices $A$ and $B$ directly into LDS through `M0`. This will free up to 32–64 VGPRs per wave.
+   * Load the data of matrices $A$ and $B$ directly into LDS through `M0`. This will free up to 32-64 VGPRs per wave.
 
 3. **Lowering VGPRs to $\le 64$ per wave to reach Occupancy = 16 waves:**
    * With $\le 64$ VGPRs 16 waves run on a SIMD, which creates a surplus of ready-to-execute threads and 100% masks the 4-cycle delays of `v_dot4_i32_i8` and the 20-cycle LDS reads.
@@ -342,7 +342,7 @@ up to 4–8 cycles)  hide the 4-cycle VALU)         blocks SIMD)        idle com
 
 Below is only what was measured on this machine, not taken from the reference.
 
-## The ladder of integer dot products — confirmed
+## The ladder of integer dot products - confirmed
 
 Test script `~/vllm-bench/dot-peak.hip`, the instructions themselves on registers, eight
 independent accumulators, operating clock 1600 MHz:
@@ -355,19 +355,19 @@ independent accumulators, operating clock 1600 MHz:
 
 This is 94% of the peak `lanes × operations per cycle × 1,6 GHz` on all six measurements.
 
-⚠️ `v_dot8c_i32_i4` (the short VOP2 form) **does not exist** on gfx1030 —
+⚠️ `v_dot8c_i32_i4` (the short VOP2 form) **does not exist** on gfx1030 -
 checked with the assembler; there is only VOP3 `v_dot8_i32_i4`. For int8 the VOP2 form
 (`v_dot4c_i32_i8`) exists, and it is the one the compiler chooses.
 
-## Wide LDS reads do not reduce cycles — confirmed indirectly
+## Wide LDS reads do not reduce cycles - confirmed indirectly
 
-The report states that `ds_read_b32` takes one phase, `b64` — two, `b128` —
+The report states that `ds_read_b32` takes one phase, `b64` - two, `b128` -
 four, that is, the crossbar delivers 32 words per cycle regardless of the width of
 the instruction. Our measurement confirms this: replacing eight `ds_read_b32` with four
 `ds_read_b64` (variant 5) halved the number of LDS instructions and **did not
 change the speed at all** (29.04 against 29.07 TOPS).
 
-## The kernel's limit is created precisely by LDS — measured directly
+## The kernel's limit is created precisely by LDS - measured directly
 
 A diagnostic kernel with the same arithmetic but with operands taken before
 the loop (computes incorrectly, this is only a measurement):
@@ -382,10 +382,10 @@ That is, the path through local memory costs **2.2×**.
 **A consistent explanation.** LDS belongs not to a single SIMD but to a pair (WGP), and
 delivers 32 words per cycle. Our kernel with a 4×4 microtile reads 8 words for
 16 multiplications, that is, 0.5 words per multiplication. Two SIMDs within a WGP together
-need 16 words for 16 cycles of multiplications — exactly as much as LDS
+need 16 words for 16 cycles of multiplications - exactly as much as LDS
 delivers. So LDS is loaded at 100%, and this agrees with the measured result being
 half as large.
 
 **Hence there is only one lever: fewer LDS words per multiplication**, that is, a larger
-microtile (8×4 gives 0.33 words, 8×8 — 0.25). The obstacle is measured too: 8×8
+microtile (8×4 gives 0.33 words, 8×8 - 0.25). The obstacle is measured too: 8×8
 requires 251 registers and an occupancy of 4 waves instead of 10.

@@ -11,12 +11,12 @@ speed-up.
 * **vLLM PP=3 is faster than llama.cpp at 125 000 at all points**: prefill
   357-413 against 209-231 tokens/s (×1.5-1.9), decode 10.5-22.8 against 6.7-7.9
   (×1.6-2.9). llama.cpp processes the slot prompts in turn, so aggregate
-  prefill does not grow with streams (231 → 217 → 209), and generation of the already
+  prefill does not grow with streams (231 -> 217 -> 209), and generation of the already
   ready streams almost stops while another prompt is being prefilled (0.1-0.4 tokens/s).
 * **Capacity in llama.cpp is larger**: 7 slots of 125 000 (888 832 tokens) with
-  pipeline mode, 8 without it; vLLM PP=3 — 6 at `UTIL=0.97` (but then 4
-  streams fail with OOM) and 5 at the working 0.93. In windows of 262 144 —
-  3 in both (llama.cpp — 4 without pipeline mode).
+  pipeline mode, 8 without it; vLLM PP=3 - 6 at `UTIL=0.97` (but then 4
+  streams fail with OOM) and 5 at the working 0.93. In windows of 262 144 -
+  3 in both (llama.cpp - 4 without pipeline mode).
 * **vLLM loses almost a third of its KV cache**: of the 19.65 GiB allocated to
   KV on three cards, ≈13.6 GiB work. The cause is the padding layers of the hybrid
   group (the split 21/22/21 is not a multiple of 4) and the stage with `lm_head`, which limits
@@ -42,11 +42,11 @@ the third card in the chipset slot.
 | speculation | none | none (MTP disabled) |
 | slots | `MAXSEQ=8`, window 262 144 | `-np N`, slot window 126 976 |
 
-The same probe: `tests/tools/kv-concurrency.py` (for llama.cpp —
+The same probe: `tests/tools/kv-concurrency.py` (for llama.cpp -
 `--rushij llamacpp`), prompts of random token ids with a different
 seed per stream, `temperature=0`, 256 answer tokens with `ignore_eos`.
-Aggregate prefill — the sum of prompts / time to the LAST first token;
-aggregate decode — in the window where all streams generate. The llama.cpp measurement script is
+Aggregate prefill - the sum of prompts / time to the LAST first token;
+aggregate decode - in the window where all streams generate. The llama.cpp measurement script is
 `tests/tools/llamacpp-sweep.sh`, the records are in
 `work/dani/kv-concurrency.jsonl` (stage `llamacpp-3karty`), the server log in
 `logs/llamacpp-server-2026-09-23.log`.
@@ -68,7 +68,7 @@ tg64 **20.5** tokens/s (`logs/llamacpp-preflight-2026-09-23.log`).
 All answers are complete (125 000 of prompt, 256 of output), no errors in the records.
 
 **How streams work in llama.cpp.** The streams get the first token in turn:
-after 555, 1169, 1784 and 2389 s — every ≈600 s, that is, exactly the prefill time
+after 555, 1169, 1784 and 2389 s - every ≈600 s, that is, exactly the prefill time
 of one prompt. The server processes the prompt of one slot, then the next, and
 all that time the generation of the already ready streams goes at a few tokens per minute
 (0.1-0.4 tokens/s). vLLM divides every step among all requests, so the first tokens
@@ -82,20 +82,20 @@ exchange.
 
 ## Capacity
 
-For llama.cpp — a bring-up probe: the server allocates the whole KV cache and compute
+For llama.cpp - a bring-up probe: the server allocates the whole KV cache and compute
 buffers at startup, so a successful bring-up means that the window fits
 (`logs/llamacpp-capacity-2026-09-23.log`, `work/dani/llamacpp-capacity.jsonl`).
 A real load of 7 × 125 000 was not launched (more than an hour).
 
 | windows | vLLM TP=2 (2 cards) | vLLM PP=3, `UTIL=0.97` | vLLM PP=3, `UTIL=0.93` | llama.cpp, pipeline mode | llama.cpp without it |
 |---|---:|---:|---:|---:|---:|
-| × 125 000 | 4 | 6 (but 4 streams → OOM) | 5 | **7** | 8 |
+| × 125 000 | 4 | 6 (but 4 streams -> OOM) | 5 | **7** | 8 |
 | × 262 144 | 2 | 3 | 3 | 3 | 4 |
 | cache tokens in total | 696 160 | 981 920 | 863 360 | 888 832 | 1 048 576 |
 
 Video memory occupancy of llama.cpp (GB on cards `04` / `07` / `0b`):
-1 × 262 144 — 9.89 / 9.36 / 9.62; 3 × 262 144 — 15.17 / 15.23 / 14.89;
-7 × 126 976 — 15.31 / 16.03 / 15.54.
+1 × 262 144 - 9.89 / 9.36 / 9.62; 3 × 262 144 - 15.17 / 15.23 / 14.89;
+7 × 126 976 - 15.31 / 16.03 / 15.54.
 
 **What limits llama.cpp:** not the cache but the compute buffer. The `q4_0` cache costs
 ≈18 KiB per token, while occupancy grows by ≈30 KiB: the attention compute buffer
@@ -127,14 +127,14 @@ Memory breakdown according to the PP=3 startup log (`UTIL=0.93`, GiB):
 2. **Almost a third of what is allocated (31 %) does not work.** vLLM packs the stage layers into groups
    of the hybrid cache, and the attention group must equal the GDN group in size.
    Attention is on every fourth layer; with 21 layers (5 attention + 16 GDN)
-   groups of 5 require 20 GDN layers — 4 are empty (`Add 4 padding layers,
+   groups of 5 require 20 GDN layers - 4 are empty (`Add 4 padding layers,
    may waste at most 25.00% KV cache memory`). Then the number of blocks is
-   the same for all stages, so the weakest one counts — `0b` with `lm_head`.
+   the same for all stages, so the weakest one counts - `0b` with `lm_head`.
    A block for all 64 layers costs ≈49.2 MiB (TP=2: 11.0 GiB / 229 blocks);
    dividing what is allocated by (layers + padding) × 0.77 MiB gives for the stages
-   ≈394 / ≈381 / ≈283 blocks — the actual 284 matches the weakest one.
+   ≈394 / ≈381 / ≈283 blocks - the actual 284 matches the weakest one.
    In total: 284 × 49.2 MiB = 13.6 GiB useful out of 19.65 (69 %).
-3. **Each request also pays 6 blocks for the GDN state** (`align` mode) —
+3. **Each request also pays 6 blocks for the GDN state** (`align` mode) -
    at 125 000 that is 6 out of 48 blocks.
 
 **The fix that follows from the breakdown (not measured):**
@@ -142,7 +142,7 @@ Memory breakdown according to the PP=3 startup log (`UTIL=0.93`, GiB):
 gets whole periods "3 GDN + 1 attention" (6+18, 6+18, 4+12), the padding
 disappears. The stage with `lm_head` takes 5 layers fewer. The estimate by the same
 breakdown (a weight layer of ≈0.196 GiB moves between stages together with the layer):
-the stages hold ≈378 / ≈375 / ≈506 blocks → **≈375 blocks** (+32 % over
+the stages hold ≈378 / ≈375 / ≈506 blocks -> **≈375 blocks** (+32 % over
 284; 1.6× over TP=2; 7 × 125 000, as in llama.cpp). The same change unloads
 stage 3, which in prefill is busy at 95 % against 69 % on the XT.
 
@@ -150,26 +150,26 @@ stage 3, which in prefill is busy at 95 % against 69 % on the XT.
 
 * **One stream in the pipeline does not speed up by construction:** a token passes
   the three stages sequentially, each card computes a third of the model, and the other two
-  are idle at that time. It is the same in llama.cpp — and its one stream at 125 000
+  are idle at that time. It is the same in llama.cpp - and its one stream at 125 000
   is slower (6.6 against 10.5 tokens/s).
 * **Prefill of several streams is already at the compute limit.** vLLM gave 413 tokens/s
   against 277 with TP=2 on two cards: ×1.49 with ×1.45 compute units
   (60+72+60 against 60+72). The cards in prefill are busy at 82 / 69 / 95 %
-  (`2026-09-23-pp3-three-cards-thermal.md`) — the headroom is only in the balance of
+  (`2026-09-23-pp3-three-cards-thermal.md`) - the headroom is only in the balance of
   stages (split above). In llama.cpp the cards are busy at 40-50 %, hence its
   209-231 tokens/s.
 * **Decode is where the real headroom is.** Aggregate vLLM decode grows from 10.5 to 21.1 with
   two streams (the stages overlap), but with four only to 22.8.
   Candidates, from the cheapest:
   1. the stage exchange is synchronous, through RAM and gloo (bypassing RCCL for a card without
-     atomic operations) — the copies sit on the processor and do not overlap with
+     atomic operations) - the copies sit on the processor and do not overlap with
      computation; a card in a processor root port would bring RCCL back;
   2. defect A4 (`known-defects.md`): with TP=1 the W4A16 kernel on `down_proj`
      is launched once per token;
   3. the known decode overheads, constant per layer (42 % of a step, measured earlier).
 
   The 10.5 tokens/s cannot be split between these causes without a PP=3 measurement at a short
-  context — this is the first next measurement.
+  context - this is the first next measurement.
 
 ## Heat
 
@@ -182,17 +182,17 @@ prefill (4 streams, average / maximum):
 | llama.cpp | 66 / 74 | 66 / 74 | 67 / 77 | 66 / 71 / 54 | 43 / 40 / 47 |
 
 llama.cpp is cooler exactly because the cards spend half the time waiting for one
-another: less work per second — less heat.
+another: less work per second - less heat.
 
 ## What to take for speeding up vLLM
 
-1. `VLLM_PP_LAYER_PARTITION=24,24,16` — capacity and balance of stages; one
+1. `VLLM_PP_LAYER_PARTITION=24,24,16` - capacity and balance of stages; one
    server bring-up, the check is `num_gpu_blocks` and the absence of the line
    `padding layers`.
-2. A PP=3 measurement at a short context — to split decode into the price of context and
+2. A PP=3 measurement at a short context - to split decode into the price of context and
    the price of exchange.
-3. The card into a processor root port (NVMe x4 riser) — RCCL instead of RAM.
-4. `VLLM_ROCM_LMHEAD_INT8=0` under PP — minus 1.2 GiB on stage 3 (this lever was found
+3. The card into a processor root port (NVMe x4 riser) - RCCL instead of RAM.
+4. `VLLM_ROCM_LMHEAD_INT8=0` under PP - minus 1.2 GiB on stage 3 (this lever was found
    unsuitable for TP as well, `memory`: lmhead-int8-works-but-peak-eats-it).
 5. There is nothing to adopt from llama.cpp in scheduling: with several streams it is
    worse. Its advantage in capacity comes from the absence of padding and of a

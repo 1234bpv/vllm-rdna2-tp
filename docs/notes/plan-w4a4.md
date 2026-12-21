@@ -15,7 +15,7 @@ The "4-bit weights AND 4-bit activations" path for linear layers: a custom HIP k
 | prototype, signed nibbles, scale per row | 54.8 | ×2.71 |
 | production format, scale per row | 50.5 | ×2.50 |
 | **production format, scale per group + single sA** | **49.3** | **×2.44** |
-| instruction ceiling `v_dot8` | 92.6 | — |
+| instruction ceiling `v_dot8` | 92.6 | - |
 
 ### End to end on the 9B-AWQ measurement script (TP=2, window 32768, chunk 4096)
 
@@ -49,7 +49,7 @@ a task where prefill speed matters, not text quality.
 | direct load into LDS | **removed from the plan** | it frees registers, but the limit is not in them |
 | single sA buffer | **works** | +5.2% |
 | padding rows in LDS | **mandatory** | without it 11.2 against 52.1 |
-| Hadamard rotation on the activation side | being measured | — |
+| Hadamard rotation on the activation side | being measured | - |
 
 ## What is left to check
 
@@ -199,7 +199,7 @@ the signed variant.
 | `int8-prod` (unsigned activations + correction E) | 14.60 | 25.00 | matches |
 | **`int8-prods` (signed, without correction)** | 14.40 | **25.33** | matches |
 | for comparison: W4A4 (`int4-prodg1`) | 7.39 | 49.38 | matches |
-| for comparison: hipBLASLt fp16 `torch.mm` | 18.07 | 20.21 | — |
+| for comparison: hipBLASLt fp16 `torch.mm` | 18.07 | 20.21 | - |
 
 The signed variant not only removes ~195 MiB per card, but is also slightly FASTER
 (25.33 against 25.00) - one array fewer in LDS and one addend fewer in the epilogue.

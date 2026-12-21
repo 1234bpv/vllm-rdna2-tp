@@ -25,18 +25,18 @@ the forward graph; copies outside the graph and lm_head are not included here.
 | 2 | 2 | 32.047 | 14.688 | 16.012 | 1.347 |
 
 Thus ≈30 ms of kernels with two requests is broken down as: about 15 ms of linear
-operations, 11–16 ms of attention and 1.3–1.5 ms of the rest. Going from one request
-to two adds mostly attention (5.3–7.7 ms) and linear operations (3.4 ms).
+operations, 11-16 ms of attention and 1.3-1.5 ms of the rest. Going from one request
+to two adds mostly attention (5.3-7.7 ms) and linear operations (3.4 ms).
 
-Norms and activations take 0.38–0.57 ms per graph; GDN - 0.28–0.45 ms.
+Norms and activations take 0.38-0.57 ms per graph; GDN - 0.28-0.45 ms.
 These GPU times alone are not enough to justify ≥10% end-to-end
 gain from fusing small operations. E6.2 still needs a short
 TP profile and a breakdown by layer type; fusion is not implemented for now.
 
 ## Limits of the time model
 
-The mean time of `hipGraphLaunch` is 23–27 ms; from the start of the first to the end
-of the last kernel of the corresponding graph it is 31–43 ms. Therefore the earlier wording
+The mean time of `hipGraphLaunch` is 23-27 ms; from the start of the first to the end
+of the last kernel of the corresponding graph it is 31-43 ms. Therefore the earlier wording
 "graph launch is effectively synchronous" was too strong: the call is expensive,
 but it does not cover all the GPU work of the graph. These intervals overlap,
 and CPU launch time cannot be added to GPU time as independent components.

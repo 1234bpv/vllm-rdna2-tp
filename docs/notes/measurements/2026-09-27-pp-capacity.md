@@ -79,7 +79,7 @@ At 18:47:34 4 × 125000 with answers of 256 tokens each was finished:
 peak 201 blocks. There is no estimated counting, token_ids_v2 was used.
 The proper stop finished at 18:49:08, after which the queue moved to E4.
 
-E5.3 is fully collected: 4/6 streams — 26.383/33.042 tokens/s. Ts8 ≥350
+E5.3 is fully collected: 4/6 streams - 26.383/33.042 tokens/s. Ts8 ≥350
 blocks and the long threshold Ts12 ≥28 on six are met. Four streams are still
 below Ts1 ≥30. The results were obtained before/after the reboot and with different
 capacity (316/374), so we do not call the difference between them an isolated

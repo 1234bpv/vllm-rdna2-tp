@@ -6,7 +6,7 @@
 **Launch configuration:** TP=2 (GPU0,1 gfx1030), PP=1, UTIL=0.92, BATCHTOK=8192, LONGPREFILL=2048, CTX=262144, MAXSEQ=8  
 **Measurement scripts and tooling:** `tests/tools/mtp-sweep-run.sh`, `tests/tools/pp3-sweep.sh`, `tests/tools/kv-concurrency.py`, `tests/tools/decode-greedy-compare.py`  
 
-> **Correction 29.09.2026 (Claude Opus 5.5).** The tables of sections 1–3
+> **Correction 29.09.2026 (Claude Opus 5.5).** The tables of sections 1-3
 > were checked against the raw data (`work/dani/kv-concurrency.jsonl`, the last 36
 > records; `logs/mtp-*-spec2-*-spec-metrics.jsonl`) - the numbers are correct.
 > The explanations were wrong. Sections 4, 6 and 7 were rewritten, section 8 was added:
@@ -33,7 +33,7 @@
 
 All points were measured on the same seeds (`2809300x`, `2832000x`, `2812500x`) with generation of 256 tokens per stream (checked by `token_ids_v2`, 0 errors in counted points, 0 cache preemptions).
 
-| Context | Streams | Triton no-MTP (spec0) | HIP no-MTP (spec0) | Triton MTP (spec2) | HIP MTP (spec2) | Triton→HIP under MTP (%) | MTP vs no-MTP (HIP) (%) |
+| Context | Streams | Triton no-MTP (spec0) | HIP no-MTP (spec0) | Triton MTP (spec2) | HIP MTP (spec2) | Triton->HIP under MTP (%) | MTP vs no-MTP (HIP) (%) |
 |:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | **300** | 1 | 34.49 | 34.55 | 71.35 | 68.62 | **-3.82%** | **+98.63%** |
 | **300** | 2 | 60.33 | 61.06 | 60.28 | 59.33 | **-1.57%** | **-2.83%** |
@@ -43,7 +43,7 @@ All points were measured on the same seeds (`2809300x`, `2832000x`, `2812500x`) 
 | **32 768** | 4 | 77.45 | 90.57 | 50.44 | 51.03 | **+1.18%** | **-43.66%** |
 | **125 000** | 1 | 25.14 | 31.03 | 34.21 | 34.41 | **+0.58%** | **+10.91%** |
 | **125 000** | 2 | 36.64 | 49.73 | 33.08 | 33.39 | **+0.94%** | **-32.86%** |
-| **125 000** | 4 | *timeout 3540s* | *skipped* | *does not fit* | *does not fit* | — | — |
+| **125 000** | 4 | *timeout 3540s* | *skipped* | *does not fit* | *does not fit* | - | - |
 
 ---
 
@@ -53,9 +53,9 @@ Prefill runs along the same path (chunked prefill, BATCHTOK=8192, LONGPREFILL=20
 
 | Context | Streams | TTFT no-MTP Triton | TTFT no-MTP HIP | TTFT MTP Triton | TTFT MTP HIP | Prefill tok/s (MTP) | Prefill tok/s (no-MTP) |
 |:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| **300** | 1 | 0.480 s | 0.494 s | 0.503 s | 0.527 s | ~570–596 | ~610–624 |
-| **300** | 2 | 0.808 s | 0.829 s | 6.662 s | 6.063 s | ~90–99 | ~723–742 |
-| **300** | 4 | 1.219 s | 1.381 s | 1.586 s | 1.273 s | ~756–1058 | ~1107–1161 |
+| **300** | 1 | 0.480 s | 0.494 s | 0.503 s | 0.527 s | ~570-596 | ~610-624 |
+| **300** | 2 | 0.808 s | 0.829 s | 6.662 s | 6.063 s | ~90-99 | ~723-742 |
+| **300** | 4 | 1.219 s | 1.381 s | 1.586 s | 1.273 s | ~756-1058 | ~1107-1161 |
 | **32 768** | 1 | 59.261 s | 59.097 s | 61.757 s | 61.731 s | ~530.8 | ~554.5 |
 | **32 768** | 2 | 112.270 s | 112.103 s | 115.988 s | 115.898 s | ~566.0 | ~585.0 |
 | **32 768** | 4 | 223.984 s | 223.928 s | 232.977 s | 232.841 s | ~563.9 | ~585.9 |
@@ -72,14 +72,14 @@ The metrics were recorded through deltas of Prometheus `/metrics` counters betwe
 |:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | **short1** | 300 | 1 | 86.0 | 172.0 | 171.0 | **99.42%** | **1.988** |
 | **short2** | 300 | 2 | 175.0 | 350.0 | 339.0 | **96.86%** | **1.937** |
-| **short4** | 300 | 4 | 367–374 | 734–748 | 651–658 | **87.03% – 89.65%** | **1.741 – 1.793** |
+| **short4** | 300 | 4 | 367-374 | 734-748 | 651-658 | **87.03% - 89.65%** | **1.741 - 1.793** |
 | **med1** | 32 768 | 1 | 90.0 | 180.0 | 165.0 | **91.67%** | **1.833** |
 | **med2** | 32 768 | 2 | 176.0 | 352.0 | 338.0 | **96.02%** | **1.920** |
 | **med4** | 32 768 | 4 | 345.0 | 690.0 | 677.0 | **98.12%** | **1.962** |
 | **long1** | 125 000 | 1 | 90.0 | 180.0 | 166.0 | **92.22%** | **1.844** |
 | **long2** | 125 000 | 2 | 184.0 | 368.0 | 330.0 | **89.67%** | **1.793** |
 
-*Note:* The draft acceptance level is very high (87–99%), which confirms the high quality of the MTP head of Qwen3.8-27B. The Triton and HIP figures are identical within the determinism of generation.
+*Note:* The draft acceptance level is very high (87-99%), which confirms the high quality of the MTP head of Qwen3.8-27B. The Triton and HIP figures are identical within the determinism of generation.
 
 ---
 
@@ -131,7 +131,7 @@ Checked via `tests/tools/decode-greedy-compare.py`:
 
 *Numbers corrected 29.09.2026.*
 
-**4 × 125 000 with MTP.** The starting cache is 158 blocks against 215–219 without MTP
+**4 × 125 000 with MTP.** The starting cache is 158 blocks against 215-219 without MTP
 (weights and buffers of the draft head). The measured peak of one 125k request with
 MTP is **53 blocks** (`long1`, without MTP - 48), so four requests need
 about 212 blocks, not 188, as stated earlier. `212 > 158`: the maximum is
@@ -148,7 +148,7 @@ a linear estimate from 2 × 125k = 845 s). The point was not measured, rather th
 **Anomaly, not explained:** the first token at point 300 × 2 with MTP is 6.7 and
 6.1 s against 0.8 s without MTP and 0.5 s on one stream with MTP. It does not
 affect decode speed (shared window), but the cause has not
-been found; "prefill ~90–99 tok/s" in section 2 is a consequence of this delay,
+been found; "prefill ~90-99 tok/s" in section 2 is a consequence of this delay,
 not the prefill speed.
 
 ---
@@ -160,7 +160,7 @@ not the prefill speed.
 1. **MTP on one stream** gives +99% at 300 tokens, +62% at 32k and only
    +11% at 125k (HIP without MTP as the baseline). The decline with context is caused by
    the attention of the verification step (section 8), not by speculation itself.
-2. **MTP on 2–4 streams loses** (−3…−44%). The cause is the ceiling of the W4A16
+2. **MTP on 2-4 streams loses** (−3…−44%). The cause is the ceiling of the W4A16
    skinny kernel: a portion of no more than 5 tokens per call (in `down_proj` - 3), and
    the excess goes in repeated calls with rereading of the weight. MTP on
    2 streams is 6 tokens per step, on 4 - 12. The MTP step grows from
@@ -174,7 +174,7 @@ not the prefill speed.
    a property of RDNA2.
 3. **The HIP kernel without MTP removes ≈70% of the context term of the step** - that is,
    the part that grows with context length and in total over generation gives
-   quadratic time (section 8): 86.5 → 26.3 µs per thousand context
+   quadratic time (section 8): 86.5 -> 26.3 µs per thousand context
    tokens per step of one stream. End to end: +23.4% at 125k × 1,
    +35.7% at 125k × 2, +16.9% at 32k × 4.
 4. **Under MTP the HIP kernel does not work** (section 4). For MTP to get the same

@@ -40,7 +40,7 @@ Activation quantization is a separate kernel before the multiplication:
 ## 3. End-to-end speed, 9B-AWQ measurement script
 
 Window 32768, chunk 4096, TP=2. ⚠️ The W4A8 and W4A4 branches were measured in DIFFERENT queues,
-so they have different baseline runs — the 0.5% discrepancy of the baseline shows the spread
+so they have different baseline runs - the 0.5% discrepancy of the baseline shows the spread
 between sessions.
 
 | branch | 2 390 tok | 8 763 | 18 148 | linear part | decode |
@@ -48,11 +48,11 @@ between sessions.
 | baseline W4A16 (W4A8 queue) | 1785.9 | 1723.4 | 1601.5 | 1877 | 79.20 |
 | **W4A8** | **2281.1** | **2121.0** | **1925.3** | **2341** | 78.93 |
 | | +27.7% | +23.1% | +20.2% | ×1.25 | −0.3% |
-| baseline W4A16 (W4A4 queue) | 1795.1 | 1732.4 | 1610.0 | 1886 | — |
-| **W4A4, all layers** | **3185.5** | **2855.3** | **2504.0** | **3265** | — |
-| | +77.5% | +64.8% | +55.5% | ×1.73 | — |
-| **W4A4, without `down_proj`/`o_proj`** | 2570.1 | 2377.2 | 2139.7 | 2653 | — |
-| | +43.2% | +37.2% | +32.9% | ×1.41 | — |
+| baseline W4A16 (W4A4 queue) | 1795.1 | 1732.4 | 1610.0 | 1886 | - |
+| **W4A4, all layers** | **3185.5** | **2855.3** | **2504.0** | **3265** | - |
+| | +77.5% | +64.8% | +55.5% | ×1.73 | - |
+| **W4A4, without `down_proj`/`o_proj`** | 2570.1 | 2377.2 | 2139.7 | 2653 | - |
+| | +43.2% | +37.2% | +32.9% | ×1.41 | - |
 
 **Decode does not change on any path.** Both are enabled by a threshold of 256
 tokens in the batch, and a decode step has one token, so it goes the previous way.
@@ -61,7 +61,7 @@ tokens in the batch, and a decode step has one token, so it goes the previous wa
 
 Production configuration: window 163840, one stream, int4 cache, chunk 8192.
 
-⚠️ **Three branches** — W4A16, W4A4 all layers and W4A4 without `down`/`o` — were measured
+⚠️ **Three branches** - W4A16, W4A4 all layers and W4A4 without `down`/`o` - were measured
 in one queue on 02.09 from 12:19 to 12:59 (`~/vllm-bench/queue-a4-27b.sh`), so
 they are strictly comparable. **The W4A8 column is taken from a separate queue** at 01:22
 (`queue-w4a8-27b.sh`), and its comparability rests on the fact that the control
@@ -121,23 +121,23 @@ tok/s, that is, the A/B reproduced.
 ## 5. Perplexity
 
 The same text for both branches, `echo=True, logprobs=1`, that is, the prefill
-path is measured — exactly the one where these changes act.
+path is measured - exactly the one where these changes act.
 
 ### 9B measurement script, 8 763 tokens
 
 ⚠️ The branches were measured in TWO queues, each with its OWN control, and each percentage
-is counted against its own control — otherwise the comparison is not paired.
+is counted against its own control - otherwise the comparison is not paired.
 
 | queue | branch | perplexity | cost |
 |---|---|---:|---:|
-| `cherga-w4a8` | control W4A16 | 6.6487 | — |
+| `cherga-w4a8` | control W4A16 | 6.6487 | - |
 | | **W4A8** | **6.7029** | **+0.82%** |
-| `cherga-grupa` | control W4A16 | 6.6754 | — |
+| `cherga-grupa` | control W4A16 | 6.6754 | - |
 | | W4A4, all layers | 8.0030 | +19.9% |
 | | W4A4, without `down`/`o` | 7.0889 | +6.2% |
 | | W4A4, scale per ROW | 168.3 | ×25 (model destroyed) |
 
-⚠️ Two controls of one model differ by 0.40% (6.6487 vs 6.6754) — this is
+⚠️ Two controls of one model differ by 0.40% (6.6487 vs 6.6754) - this is
 the same order as the noise floor of 0.48% measured on 27B, and an independent
 confirmation of it on a second model.
 
@@ -149,7 +149,7 @@ window **163 840**.
 
 ⚠️ The window is indeed 163 840, though the queue set `CTX=32768`. The wrapper
 `run-int4-mtp.sh` prints "launch: window 32768", while vLLM in the same log
-shows `max_model_len: 163840` — that is, the variable gets lost somewhere along the way
+shows `max_model_len: 163840` - that is, the variable gets lost somewhere along the way
 (being investigated separately; the 9B measurement script via `run9b-awq.sh` sets the window correctly,
 its logs have `max_model_len: 32768`). This does not affect the comparability of the branches:
 all three had the same window. But the conditions label in previous reports was wrong,
@@ -157,7 +157,7 @@ and the same applies to the W4A8 quality queue from 02:10.
 
 | branch | perplexity | cost |
 |---|---:|---:|
-| baseline W4A16 | 3.8013 | — |
+| baseline W4A16 | 3.8013 | - |
 | **W4A4, without `down`/`o`** | 3.9843 | **+4.81%** |
 | **W4A4, all layers** | 4.2232 | **+11.10%** |
 
@@ -177,7 +177,7 @@ to int4 (0.4%), which was taken into production back then.
 
 ⚠️ **The greedy generation sample in all three branches is byte-for-byte identical, and this is
 NOT evidence of quality.** The prompt "The capital of Ukraine is" has about six
-tokens, that is, below the threshold of 256 — all three branches executed it by the same
+tokens, that is, below the threshold of 256 - all three branches executed it by the same
 W4A16 path. The match confirms only the reproducibility of the measurement script.
 
 ### The cost of W4A8 on 27B: why the old number is refuted
@@ -193,7 +193,7 @@ the reason is in the instrument, not in the model:
   keep appending to as the work goes.
 
 The second is plainly visible: control W4A16 at 13:02 gave **3.8013** against **3.7988** at
-02:10 — the same path, the same model, a difference of 0.0025 only because the
+02:10 - the same path, the same model, a difference of 0.0025 only because the
 journal grew at 03:05. That is MORE than the supposedly found W4A8 effect (0.0021).
 
 #### The noise floor is measured
@@ -241,7 +241,7 @@ error), but the sign is inconsistent even with 12 pairs: in four texts W4A8
 came out "better". This is the sign of an effect smaller than its own spread.
 
 For reference: the move of the KV cache to int4 cost 0.4% and was taken into production, while
-W4A4 costs +11.1% — that is **85 standard errors of the mean**.
+W4A4 costs +11.1% - that is **85 standard errors of the mean**.
 
 ⚠️ So the correct wording is: **the cost of W4A8 on 27B could not be measured,
 because it is below the resolution of the measurement script; it certainly does not exceed
@@ -269,7 +269,7 @@ of the decomposition exactly, with zero difference.
 ### Hadamard rotation does not save W4A4
 
 A substitution in which the activations are rotated, quantized and rotated back gave
-6.915 instead of 8.149 — that is, rotation seemingly removes almost all of the increase. But this is
+6.915 instead of 8.149 - that is, rotation seemingly removes almost all of the increase. But this is
 an optimistic bound: there the weight stayed in the ORIGINAL basis. A real implementation
 requires keeping the weight rotated, that is, requantizing it, and the measurement showed:
 
@@ -293,20 +293,20 @@ without calibration; QuaRot has GPTQ in this place.
 |---|---|---:|---:|
 | correction `w4a4_e`, int16 `[N, K/128]` | **only W4A4** | 52 MiB/card | **181 MiB/card** |
 | weight unpacking buffer, fp16 `[K, N]` | **only W4A16** at batch ≥256 | 48 MiB/rank | **170 MiB/rank** |
-| persistent buffers of W4A8 | — | **0** | **0** |
+| persistent buffers of W4A8 | - | **0** | **0** |
 
 ⚠️ This is the main feature of the implementation as to memory. **W4A8 needs no
 persistent buffer at all**, and it is precisely for this that the activations are taken as SIGNED:
 with unsigned ones with offset +128 the decomposition gets the term
 `128·(G·zp − Sq)`, which would have to be stored as a float per each
-(column, group) pair — that is 362 MiB per card for 27B. By shifting the weights instead
+(column, group) pair - that is 362 MiB per card for 27B. By shifting the weights instead
 (`q_s = q − 8`, `zp_s = zp − 8`), the term disappears entirely.
 
 W4A4 has no such possibility: there the offset of activations by 8 is needed for the
 unsigned product, and the correction stays, though it does fit in int16
 (it is integral within ±15360).
 
-⚠️ **Fixed on 02.09.** Previously 85 MiB for 27B stood here — that is the size of
+⚠️ **Fixed on 02.09.** Previously 85 MiB for 27B stood here - that is the size of
 `down_proj`, but there is one buffer shared per device and it grows to the LARGEST weight,
 which is `gate_up` [17408, 5120] per rank, that is 170 MiB.
 
@@ -322,11 +322,11 @@ They grow with the prefill CHUNK, not with the context window. For the largest l
 
 | path | activation buffer | size |
 |---|---|---:|
-| W4A16 | none (the weight is in the persistent buffer) | — |
+| W4A16 | none (the weight is in the persistent buffer) | - |
 | W4A4 | `[M, K/8]` int32 | 35.7 MB |
 | W4A8 | `[M, K/4]` int32 | **71.3 MB** |
 
-Plus sums and scales per group, 2 × `[M, K/128]` float — 4.5 MB.
+Plus sums and scales per group, 2 × `[M, K/128]` float - 4.5 MB.
 
 ### 6.3. Measured effect on the KV cache
 
@@ -334,7 +334,7 @@ Plus sums and scales per group, 2 × `[M, K/128]` float — 4.5 MB.
 
 | branch | KV cache | change |
 |---|---:|---:|
-| baseline W4A16 | 68 985 tokens | — |
+| baseline W4A16 | 68 985 tokens | - |
 | W4A8 | 63 811 | −7.5% (−42 MB) |
 | W4A4, all layers | 51 738 | −25.0% (−141 MB) |
 | W4A4, without `down`/`o` | 48 289 | −30.0% (−170 MB) |
@@ -347,7 +347,7 @@ is created at load time for ALL layers regardless of the switch, and on
 
 | branch | KV cache | margin over the window | change |
 |---|---:|---:|---:|
-| W4A16 | 346 794 tokens | 2.12× | — |
+| W4A16 | 346 794 tokens | 2.12× | - |
 | **W4A8** | **363 178** | **2.22×** | +4.7% |
 | W4A4, all layers | 300 373 | 1.83× | **−13.4%** |
 | W4A4, without `down`/`o` | 278 528 | 1.70× | **−19.7%** |
@@ -391,7 +391,7 @@ layers even when two of them will not use it, and `down_proj` and
 the "Model loading took" line is the same in both W4A4 branches (8.78 GiB), while
 non-torch is larger exactly where hipBLASLt stayed (1.02 vs 0.75).
 
-The fix is obvious — add the same check to the creation condition; it
+The fix is obvious - add the same check to the creation condition; it
 would save 62.5 MiB per card. I am not doing it: the branch with the switch was rejected on
 quality (+4.8% perplexity), so there is no point saving memory in it.
 
@@ -400,7 +400,7 @@ quality (+4.8% perplexity), so there is no point saving memory in it.
 memory was declared to lie within the error. **This was wrong.**
 
 vLLM memory profiling is **deterministic**: eight starts in a row
-(`queue-spread-cache.sh`) gave a spread of exactly 0.0% — 5 times 475 642 tokens with
+(`queue-spread-cache.sh`) gave a spread of exactly 0.0% - 5 times 475 642 tokens with
 MTP and 3 times 513 012 without it.
 
 The real reason for that discrepancy is the **activation peak of the profiling
@@ -415,7 +415,7 @@ pass**, with completely identical launch arguments (verified, 0 differences):
 The balance agrees: a difference of 0.17 GiB per card gives 21 300 tokens against
 the measured 19 114.
 
-So these numbers say NOTHING about the effect of W4A8 on memory — they are from different
+So these numbers say NOTHING about the effect of W4A8 on memory - they are from different
 queues and not comparable. Memory can be compared only within one queue.
 
 ### 6.4. What this means for the maximum window
@@ -429,7 +429,7 @@ This agrees with the calculation: 16 full-attention layers × 4 key heads ×
   a margin of 2.22×.
 * W4A4 takes away (measured, not estimated) **46 421 tokens** of cache, that is 13.4%;
   300 373 tokens and a margin of **1.83×** remain. The estimate of "6.5%" that stood here
-  before counted only the correction `w4a4_e` and turned out to be half the real value —
+  before counted only the correction `w4a4_e` and turned out to be half the real value -
   see the breakdown in 6.3.
 * The branch without `down`/`o` leaves 278 528 tokens, margin 1.70×.
 * A window of 262 144 fits in all variants: even the worst gives a margin of
@@ -458,12 +458,12 @@ in the chunk measurement 16384 showed −1.5% of decode: the larger buffer took 
 | **perplexity 27B** | 3.8013 | **+0.13% ± 0.11%** ⁽²⁾ | 3.9843 (+4.8%) | 4.2232 (+11.1%) |
 | persistent memory | buffer 170 MiB/rank | **0** | +181 MiB/card | +181 MiB/card |
 | measured KV cache 27B | 346 794 | 363 178 | 278 528 (−19.7%) | 300 373 (−13.4%) |
-| in production | — | **enabled** | disabled | disabled |
+| in production | - | **enabled** | disabled | disabled |
 
 ⁽²⁾ Paired comparison on 12 identical texts; not distinguishable from zero,
 upper bound +0.36%. The absolute numbers are different because they were measured on a shorter text.
 
-⁽¹⁾ Two baseline values — W4A8 and W4A4 on 9B have DIFFERENT controls, because the branches were measured
+⁽¹⁾ Two baseline values - W4A8 and W4A4 on 9B have DIFFERENT controls, because the branches were measured
 by different queues (6.6487 and 6.6754). The percentages in 5.1 are each counted against
 their own; the 0.40% difference of the controls themselves is the measure of noise.
 
@@ -479,13 +479,13 @@ halves of the answer turned out stronger than expected:
   W4A16 and +45.5% against the present production W4A8 on a short prompt; even
   at 74 thousand tokens +19.4% against production;
 * **but the cost is also large and confirmed**: +11.1% perplexity in the full branch and
-  +4.8% in the branch with the switch — against the 0.4% that the move of the cache to int4 cost.
+  +4.8% in the branch with the switch - against the 0.4% that the move of the cache to int4 cost.
 
-That is, the decision does not change — **W4A4 stays disabled** — but now it
+That is, the decision does not change - **W4A4 stays disabled** - but now it
 rests on a measurement on the production model itself, not on a carry-over from the measurement script.
 It also shows how much speed this decision costs: 45% of prefill.
 
 ⚠️ The open question this measurement raised: **why does 27B tolerate four-bit
 activations noticeably better than 9B** (+11.1% vs +19.9%). If the dependence on
 model size is stable, then on larger-scale models W4A4 may become
-acceptable — but there is nothing on this machine to check it with.
+acceptable - but there is nothing on this machine to check it with.

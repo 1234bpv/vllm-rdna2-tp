@@ -1,4 +1,4 @@
-# Continuation of E3–E4 and check of the E5.2 profile, 27.09.2026
+# Continuation of E3-E4 and check of the E5.2 profile, 27.09.2026
 
 The last assignment from the Claude Code history was restored: analyse the
 E5.2b profile, merge `e3-decode-kernel` and run E4.1/E4.2.
@@ -23,7 +23,7 @@ are from 26.09. Each has 30 steps, the average batch is 1.33 requests (2+1+1).
 
 Stage 2 does have more expensive kernels, including lm_head (2.81 ms), but
 it does not have the longest CPU step. Between steps each stage waits
-27.6–32.7 ms. So the simple hypothesis of uneven layers as the only
+27.6-32.7 ms. So the simple hypothesis of uneven layers as the only
 cause of the ceiling is not confirmed. This is a profiled run: do not equate the absolute
 speed from it with an ordinary server measurement.
 An exact model with error ≤5 % (Ts7) is not yet proven by this summary.
@@ -34,7 +34,7 @@ The fork `gfx1030-live` was fast-forwarded from `dbeacb95f4` to
 `e7e3cfe81a`. Review v2 in the saved Claude history has no blockers.
 The default kernel is still `triton`.
 
-The initial repeat of E3: `logs/e3-accept-2026-09-27.{json,log}` —
+The initial repeat of E3: `logs/e3-accept-2026-09-27.{json,log}` -
 66/66, not a single OOM skip, the number checks and the switch checks passed.
 **The time in this file includes GPU housekeeping operations**, because the inherited
 analyzer added up all profiler events. The numbers 0.660/0.426 ms and
@@ -71,7 +71,7 @@ Autostart of the production service is disabled,
 the thermal watchdog is active.
 
 The E4.1 server base was started; at startup 205 KV blocks were obtained,
-`torch.compile` — 143.54 s. First points (short context):
+`torch.compile` - 143.54 s. First points (short context):
 
 | context | streams | Triton, tokens/s | HIP, tokens/s |
 |---|---:|---:|---:|
@@ -103,7 +103,7 @@ with BATCHTOK=128 and LONGPREFILL=128, the same for both variants.
 The number of scoring tokens and the seeds remain as before; only
 the chunk of simultaneous logits was reduced. The conditions of the speed measurements do not change.
 Recovery is `tests/tools/e4-recover-pair.sh`, without repeating the already collected
-long Triton measurements. Acceptance of Ts4–Ts6 is still open.
+long Triton measurements. Acceptance of Ts4-Ts6 is still open.
 
 ## Recovery result (16:26)
 
@@ -118,8 +118,8 @@ There are no preemptions in the new variant either.
 
 Paired PPL: mean difference +0.062%, signs 3/6, error of the mean
 0.0027 with a mean absolute difference of +0.0025. Long PPL on
-50689 tokens: 2.8293 → 2.8283. This is a prefill control. Generations
-of short prompts agree up to positions 174/7/57/80 out of 256; of long ones —
+50689 tokens: 2.8293 -> 2.8283. This is a prefill control. Generations
+of short prompts agree up to positions 174/7/57/80 out of 256; of long ones -
 153/16, mean |Δlogprob| on the common prefix 0.0233/0.0296.
 The presence of divergences by itself does not prove degradation, but
 there is no formal acceptance of decode quality yet.

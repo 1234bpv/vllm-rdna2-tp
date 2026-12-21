@@ -13,7 +13,7 @@ components of a clean N=4 decode graph.
 
 ## Short TP=2, 300 tokens
 
-On each rank — all 64 layers: 48 GDN and 16 attention. For specific
+On each rank - all 64 layers: 48 GDN and 16 attention. For specific
 operations the number of calls directly matches the number of the corresponding layers.
 The common normalization, MLP and linear projection operations are given separately:
 their average over 64 layers does not assign the same cost to GDN and attention.
@@ -36,8 +36,8 @@ in the source Python code: part of the common cast/clamp may serve
 neighbouring transformations. The full names and counts are saved in JSON, so
 the estimate can be refined without a new GPU run.
 
-For comparison, PP=3, batch 2, 125k: GDN recurrent ≈23–24 µs per layer,
-conv ≈3.1–3.4 µs. Attention with reduction ≈2.25–2.67 ms per layer; at long
+For comparison, PP=3, batch 2, 125k: GDN recurrent ≈23-24 µs per layer,
+conv ≈3.1-3.4 µs. Attention with reduction ≈2.25-2.67 ms per layer; at long
 context small operations are much less important than KV reads and linear ones.
 
 ## What can be fused and how much it potentially gives
@@ -72,7 +72,7 @@ remains a separate unfinished job.
 ## Refinement of the E6.1 microbenchmark
 
 The current attention has an output gate: qkv on a TP=2 rank is
-`5120 → (2×24×256 + 2×4×256)/2 = 7168`, not 4096.
+`5120 -> (2×24×256 + 2×4×256)/2 = 7168`, not 4096.
 For GDN qkvz is 8192, gate_up is 17408. The old shape 4096 was left as an
 additional control case; we do not substitute the production estimate with it.
 The microbenchmark will check all four shapes at N=1…5.

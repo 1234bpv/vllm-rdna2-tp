@@ -38,9 +38,9 @@ and there are still two, and both react to pwm2 in the same way.
 ### The board sensors cannot be trusted
 
 - `PECI Agent 0` reads ~13 °C low (24 °C versus 37 °C in `coretemp`);
-- `AUXTIN1/2/3` — unconnected thermistors, show a constant 107–112 °C;
-- `PCH_*` — a constant 0 °C;
-- `Vcore` — 1.82 V, which is impossible for E5 v3 (non-standard divider).
+- `AUXTIN1/2/3` - unconnected thermistors, show a constant 107-112 °C;
+- `PCH_*` - a constant 0 °C;
+- `Vcore` - 1.82 V, which is impossible for E5 v3 (non-standard divider).
 
 All of this is hidden in `/etc/sensors.d/test-machine.conf`. Control is built on
 `coretemp` (`Package id 0` / `Package id 1`, crit 86 °C).
@@ -71,7 +71,7 @@ GPU   85 °C+ -> pwm 255
 ```
 The maximum of the two is taken. The reaction upwards is instantaneous, downwards by 8 units per 5 s,
 so that it does not hum in jerks. Verified under a load of 72 threads:
-33 °C → pwm 60; 49 °C → 118; 57 °C → 170; the descent is smooth.
+33 °C -> pwm 60; 49 °C -> 118; 57 °C -> 170; the descent is smooth.
 
 Tuning is in `/etc/default/fanctl`, then `sudo systemctl restart fanctl`.
 Quieter when idle: `PWM_MIN=50`. **Do not go below 40: the fans stall.**
@@ -108,14 +108,14 @@ PCIe to 07:00.0 for output. On X11 this path is very slow.
 Xorg chooses the primary by boot VGA, and VGA arbitration belongs to 04:00.0
 (`vgaarb: ... owns=io+mem` in dmesg).
 
-### Fix A — re-plug the cable (recommended)
+### Fix A - re-plug the cable (recommended)
 
 Move the monitor to card **04:00.0**. Then the boot VGA and the output card coincide,
 with no configs. **Bonus: you will see the POST screen and will be able to enter the BIOS**:
 currently POST goes to 04:00.0, so with the monitor on 07:00.0 the BIOS is invisible to you.
 And it is needed (see §3).
 
-### Fix B — force the primary in Xorg
+### Fix B - force the primary in Xorg
 
 If the monitor must stay on 07:00.0, create
 `/etc/X11/xorg.conf.d/10-primary-gpu.conf`:
@@ -142,7 +142,7 @@ xrandr --listproviders
 
 ## 3. What to change in the BIOS
 
-### NUMA — enabled, works (2026-08-17)
+### NUMA - enabled, works (2026-08-17)
 
 ```
 available: 2 nodes (0-1)
@@ -181,7 +181,7 @@ amdgpu 0000:04:00.0: BAR 0 [mem 0x380000000000-0x3803ffffffff]: assigned    ← 
 ```
 The CPU-visible VRAM grew from 256 MB to 15 GiB on both cards.
 
-### Node Interleaving → Disabled (important)
+### Node Interleaving -> Disabled (important)
 
 Currently:
 ```
@@ -216,12 +216,12 @@ an SRAT with one domain. Here there is no table at all: the firmware does not re
 the topology in principle. So the menu may simply not have the corresponding option.
 
 Where to look (names from Intel RC for Grantley/C612):
-- `Advanced` → `Chipset Configuration` → `North Bridge` → `Memory Configuration`
-  → **`NUMA`** / `NUMA Optimized`
+- `Advanced` -> `Chipset Configuration` -> `North Bridge` -> `Memory Configuration`
+  -> **`NUMA`** / `NUMA Optimized`
 - nearby: `Socket Interleave Below 4GB`, `Memory Interleave Mode`,
   `Channel Interleaving`, `Rank Interleaving`
-- `North Bridge` → `QPI Configuration` → `QPI General Configuration`
-  → `Cluster On Die (COD)`
+- `North Bridge` -> `QPI Configuration` -> `QPI General Configuration`
+  -> `Cluster On Die (COD)`
 
 On these boards the `Chipset Configuration` submenu is usually **hidden**. Options:
 key combinations on the main screen (`Ctrl+F1`, `Alt+F`, unreliable) or a modified
@@ -257,7 +257,7 @@ there is currently not a single PCIe port. Possibly all slots are wired to CPU1,
 the BIOS hides the empty ports. This is checked by moving a card to another slot
 followed by `lspci -s 80:`.
 
-### Above 4G Decoding → Enabled, then Resizable BAR → Enabled
+### Above 4G Decoding -> Enabled, then Resizable BAR -> Enabled
 
 **Measured 2026-08-17: Above 4G Decoding is currently DISABLED.** `/proc/iomem` has
 not a single range above 4 GB. The cards came up only because their BARs are 256 MB each
@@ -272,8 +272,8 @@ but currently the CPU sees only 256 MB of 15 GiB (`mem_info_vis_vram_total`).
 **The order of enabling is strictly this**: two BARs of 16 GB = 32 GB of MMIO,
 which there is physically nowhere to put without Above 4G:
 
-1. `Above 4G Decoding` → Enabled → boot → check;
-2. `Resizable BAR` → Enabled → boot → check.
+1. `Above 4G Decoding` -> Enabled -> boot -> check;
+2. `Resizable BAR` -> Enabled -> boot -> check.
 
 Before that, find the **Clear CMOS** jumper on the board: if the BIOS cannot hand out
 the windows, there will be neither a picture nor POST, and the settings can be reset only with it.
@@ -359,10 +359,10 @@ One card, before and after enabling C6:
 
 | Component | Watt | Source |
 |---|---|---|
-| Two CPU packages | 39.6 → **28.0** with C6 | RAPL / turbostat |
+| Two CPU packages | 39.6 -> **28.0** with C6 | RAPL / turbostat |
 | DRAM (8 modules) | 20.9 | RAPL |
 | Graphics card | 12 | hwmon amdgpu |
-| **Measured total** | **72.5 → 60.9** | |
+| **Measured total** | **72.5 -> 60.9** | |
 | PCH, two PCIe switches, NVMe, fans, VRM and PSU losses | ~57 | the difference up to 130 W |
 
 Final configuration: two cards, C6 enabled:
@@ -382,14 +382,14 @@ it did not degrade, the increase comes precisely from the card.
 The processors with memory, by their own counters, give 61 W, so **40 W from
 the wall socket for this configuration are unattainable**: that old figure referred to a different
 build. In addition, a Chieftec 1450 W at 130 W works at 9 % of its power: 80 Plus
-Gold is not certified below 10 %, 15–20 W are lost there, and this cannot be cured.
+Gold is not certified below 10 %, 15-20 W are lost there, and this cannot be cured.
 
 ### Turbo boost is unlocked
 
 ```
 MSR_TURBO_RATIO_LIMIT (0x1AD) = 0x2424242424242424
 ```
-Each byte `0x24` = multiplier 36 → **3.6 GHz on any number of cores**
+Each byte `0x24` = multiplier 36 -> **3.6 GHz on any number of cores**
 (at stock the multipliers would drop to ~28 on all cores). The base is 2300 MHz.
 
 **Disabling turbo to save power makes no sense:** when idle `Avg_MHz = 23` at
@@ -399,8 +399,8 @@ Each byte `0x24` = multiplier 36 → **3.6 GHz on any number of cores**
 
 ```
 MSR_PKG_CST_CONFIG (0xE2) = 0x8401
-  → C-state limit = 1 (C2)
-  → CFG lock bit  = 1   (the register is locked, cannot be changed from Linux)
+  -> C-state limit = 1 (C2)
+  -> CFG lock bit  = 1   (the register is locked, cannot be changed from Linux)
 ```
 
 The BIOS limited the **package** C-state to C2 and locked the register. The conflict of
@@ -487,7 +487,7 @@ systemctl mask sleep.target suspend.target hibernate.target \
 in `SpecialBehavior` set `noSuspend=true`, `noScreenManagement=true`.
 Backup: `powermanagementprofilesrc.bak-*`.
 
-Check: `sudo systemctl suspend` → `Call to Suspend failed: Access denied`.
+Check: `sudo systemctl suspend` -> `Call to Suspend failed: Access denied`.
 Rollback: `systemctl unmask sleep.target suspend.target ...`
 
 ⚠️ `kwriteconfig5` **cannot delete groups** (`Internal KConfig error:
@@ -549,7 +549,7 @@ A real prompt of 9320 tokens + 325 generated, VRAM 30.6 GB of 34.3 GB:
 The model has an MTP layer (`nextn_predict_layers = 1`). llama.cpp can
 use it: `--spec-type draft-mtp`, no separate draft model is needed:
 the context is built against the model itself, `load_mtp` is enabled automatically.
-Draft acceptance is 60–70%, the mean length of the accepted run is 2.8–3.1 tokens.
+Draft acceptance is 60-70%, the mean length of the accepted run is 2.8-3.1 tokens.
 
 **Quality does not suffer**: the drafts are verified by the target model, the output
 distribution is identical to ordinary decoding. The price is VRAM (~1.4 GB) and the speed
@@ -561,7 +561,7 @@ prompt through its head. The break-even point:
 ```
 MTP adds    +1.25 ms per prompt token
 MTP saves 23.4 ms per generated token
-→ worthwhile as long as prompt < ~19× the response length
+-> worthwhile as long as prompt < ~19× the response length
 ```
 
 For agentic work this is almost always worthwhile, because `llama-server` caches the prefix:
@@ -588,9 +588,9 @@ What really fits together with the weights (18.8 GiB) and mmproj (0.86 GiB):
 | **131072 + q8_0 + MTP**   | 27.1 t/s  | 29.4 GB | standard |
 | 163840 + q4_0 + MTP       | 30.4 t/s  | 28.8 GB | works |
 | 163840 + q8_0, without MTP | 19.0 t/s  | 30.6 GB | works |
-| 163840 + q8_0 + MTP       | —         | —       | ❌ OOM |
-| 262144 + q4_0 + MTP       | —         | —       | ❌ OOM |
-| 262144 + q8_0             | —         | —       | ❌ OOM |
+| 163840 + q8_0 + MTP       | -         | -       | ❌ OOM |
+| 262144 + q4_0 + MTP       | -         | -       | ❌ OOM |
+| 262144 + q8_0             | -         | -       | ❌ OOM |
 
 A context above 131072 with `q8_0` and MTP at once does not fit; 98304 and 114688
 give the same speed, so 131072 is the maximum without losses.
@@ -606,7 +606,7 @@ Two reasons, both about VRAM:
 1. **The KV cache.** `context_length` in the metadata is 262144. The architecture is hybrid
    (`full_attention_interval = 4`), there are only 16 full-attention layers of 64, but they
    are heavy: `key_length = value_length = 256`, 4 KV heads.
-   `16 × (256+256) × 4 × 2 B = 64 KiB per token` → at 262k this is 16 GiB of
+   `16 × (256+256) × 4 × 2 B = 64 KiB per token` -> at 262k this is 16 GiB of
    cache alone. At 32k it is 2 GiB, at 128k 8 GiB.
 2. **MTP.** `nextn_predict_layers = 1`; a separate context for speculative
    decoding is brought up for it: a second set of compute buffers,
@@ -627,15 +627,15 @@ Speed: `llama-bench -p 2048 -n 128`.
 
 | KV            | PPL              | Δ to f16 | pp2048    | tg128 |
 |---------------|------------------|----------|-----------|-------|
-| f16 (baseline) | 5.9542 ± 0.0721  | —        | 402.7     | 18.99 |
+| f16 (baseline) | 5.9542 ± 0.0721  | -        | 402.7     | 18.99 |
 | q8_0          | 5.9490           | −0.09%   | 401.9     | 18.61 |
-| q8_0 K only   | 5.9577           | +0.06%   | —         | —     |
-| q8_0 V only   | 5.9347           | −0.33%   | —         | —     |
+| q8_0 K only   | 5.9577           | +0.06%   | -         | -     |
+| q8_0 V only   | 5.9347           | −0.33%   | -         | -     |
 | q5_1          | 5.9499           | −0.07%   | **88.2**  | 16.86 |
 | q4_0          | 5.9987           | +0.75%   | 402.7     | 18.51 |
 
 **The main point about speed:** ⚠️ `q5_1` collapses prompt processing **4.6 times**
-(402 → 88 t/s): there is no flash-attention kernel for it on ROCm, a slow
+(402 -> 88 t/s): there is no flash-attention kernel for it on ROCm, a slow
 fallback path is taken. `q8_0` and `q4_0` have full kernels and cost ~2% of generation.
 **Do not use `q5_1`.**
 
@@ -654,7 +654,7 @@ otherwise, and preferably check on your own tasks.
 
 Why K is more sensitive than V (according to the literature): an error in K passes through softmax
 and affects the attention weights of all positions, whereas V is only mixed linearly.
-In addition, K has outlier channels with a norm 10–100 times larger than the median, which
+In addition, K has outlier channels with a norm 10-100 times larger than the median, which
 block-wise quantization by 32 values handles poorly. On this model the difference of
 K-only versus V-only (+0.06% versus −0.33%) is in the same direction, but both are within the
 noise.
@@ -671,7 +671,7 @@ cold archive.
 
 ---
 
-## 3f. ROCm upgrade 6.2 → 7.2.4 (2026-08-18)
+## 3f. ROCm upgrade 6.2 -> 7.2.4 (2026-08-18)
 
 Reason: llama.cpp master requires ROCm ≥ 6.3 (the type `__hip_fp8_e4m3`), otherwise
 a patch has to be applied after every `git pull`.
@@ -684,7 +684,7 @@ installing it was checked whether the kernels remained in rocBLAS:
 ```bash
 curl -sL https://repo.radeon.com/rocm/apt/7.2.4/pool/main/r/rocblas/\
 rocblas_5.2.0.70204-93~24.04_amd64.deb -o rocblas.deb
-dpkg-deb -c rocblas.deb | grep -c gfx1030      # → 88 files, OK
+dpkg-deb -c rocblas.deb | grep -c gfx1030      # -> 88 files, OK
 ```
 
 ### Installation
@@ -706,7 +706,7 @@ sudo amdgpu-install --usecase=rocm --no-dkms -y
 amdgpu driver built into kernel 6.8 is used. Only userspace is updated, the kernel is not
 touched.
 
-After installation `/opt/rocm` → `/opt/rocm-7.2.4`; the old `/opt/rocm-6.2.0`
+After installation `/opt/rocm` -> `/opt/rocm-7.2.4`; the old `/opt/rocm-6.2.0`
 stays in place. HIP 7.2.53211, clang 22.
 
 ### Result
@@ -734,9 +734,9 @@ Qwen3.8-27B (`-p 2048 -n 128 -r 3`) with parallel `rocm-smi` sampling.
 ### Summary
 
 **Standard: SCLK ≤ 1900 MHz, voltage offset −30 mV, MCLK stock.**
-Consumption 491 → 288 W (**−41%**) at a loss of 3% of generation.
+Consumption 491 -> 288 W (**−41%**) at a loss of 3% of generation.
 
-Applied automatically: `/etc/systemd/system/gpu-tune.service` →
+Applied automatically: `/etc/systemd/system/gpu-tune.service` ->
 `/usr/local/sbin/gpu-tune.sh`. OverDrive **does not survive a reboot**,
 so without the service the settings are lost.
 
@@ -775,8 +775,8 @@ happened precisely on the configuration with the overclocked memory. Not proof, 
 | SCLK        | pp2048 | tg128 | W   | t/s per watt |
 |-------------|--------|-------|-----|------------|
 | stock ~2300 | 470.1  | 19.56 | 491 | 0.040      |
-| 2200        | 458.2  | 15.31 | 412 | —          |
-| 2100        | 438.2  | 15.01 | 358 | —          |
+| 2200        | 458.2  | 15.31 | 412 | -          |
+| 2100        | 438.2  | 15.01 | 358 | -          |
 | **1900**    | 401.8  | 18.98 | 288 | 0.066      |
 | 1700        | 361.5  | 18.56 | 258 | 0.072      |
 | 1400        | 300.9  | 17.65 | 232 | 0.076      |
@@ -788,8 +788,8 @@ Two different modes of operation:
 
 - **`pp` (prompt processing)** scales with core clock almost linearly:
   it is dense matrix arithmetic, bound by computation;
-- **`tg` (generation)** hardly depends on the clock: 1400 → 1900 MHz give
-  17.65 → 18.98 t/s. It is bound by memory bandwidth.
+- **`tg` (generation)** hardly depends on the clock: 1400 -> 1900 MHz give
+  17.65 -> 18.98 t/s. It is bound by memory bandwidth.
 
 So it is cheapest to save precisely on the core. If `pp` is not critical, **1700 MHz
 gives −47% consumption at −5% generation**, the best point by efficiency.
@@ -837,8 +837,8 @@ entirely free for inference.
 Both cards are behind switches, on **different** root ports:
 
 ```
-00:02.0 → 02:00.0 → 03:00.0 → 04:00.0
-00:03.0 → 05:00.0 → 06:00.0 → 07:00.0
+00:02.0 -> 02:00.0 -> 03:00.0 -> 04:00.0
+00:03.0 -> 05:00.0 -> 06:00.0 -> 07:00.0
 ```
 
 | Segment | Speed |
@@ -875,7 +875,7 @@ cut number of channels this is not worth the risk of instability at 2DPC.
 
 ### CPU
 
-`intel_cpufreq` + governor `schedutil`, frequencies 1.2–3.4 GHz, scaling works.
+`intel_cpufreq` + governor `schedutil`, frequencies 1.2-3.4 GHz, scaling works.
 
 ---
 

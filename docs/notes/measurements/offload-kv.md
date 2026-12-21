@@ -61,7 +61,7 @@ is read once, and saves on **repeat** access to an already preempted one.
 The mechanism was found by reading code, not by guessing.
 
 1. **`blocks_per_chunk=1`** - every GPU block (~3040-3088 tokens) becomes
-   a SEPARATE transfer task. A prompt of 200 thousand → about 65 tasks by
+   a SEPARATE transfer task. A prompt of 200 thousand -> about 65 tasks by
    itself; under four parallel sessions - hundreds at once.
 2. **The queue is shared per process and fully sequential** -
    `v1/kv_offload/cpu/gpu_worker.py:641-646`: each new task waits for the

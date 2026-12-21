@@ -1,4 +1,4 @@
-# vLLM on 2× Navi21 (gfx1030) — test machine
+# vLLM on 2× Navi21 (gfx1030) - test machine
 
 Working log and configuration. Supplement to `server-config-test-machine.md`.
 
@@ -19,7 +19,7 @@ low-bit KV quantization with acceptable speed, context 262 144.
 | venv | `~/vllm-env` |
 | vLLM tree | `~/vllm` (editable install) |
 
-gfx1030 is present in `torch.cuda.get_arch_list()` of the official rocm7.2 wheel —
+gfx1030 is present in `torch.cuda.get_arch_list()` of the official rocm7.2 wheel -
 so PyTorch did not need to be patched.
 
 ### Build
@@ -33,16 +33,16 @@ export SETUPTOOLS_SCM_PRETEND_VERSION_FOR_VLLM=0.0.0   # clone made with --depth
 pip install -e . --no-build-isolation --no-deps
 ```
 
-**gfx1030 is in `HIP_SUPPORTED_ARCHS` in `CMakeLists.txt:52`** — all 51 targets
+**gfx1030 is in `HIP_SUPPORTED_ARCHS` in `CMakeLists.txt:52`** - all 51 targets
 built on the first attempt, without source changes. Build time ~10 min on 48 threads.
 
 Minor issues that had to be worked around:
 
-* `amdsmi` does not install directly from `/opt/rocm/share/amd_smi` — the directory
+* `amdsmi` does not install directly from `/opt/rocm/share/amd_smi` - the directory
   is read-only, and `setuptools` cannot update the timestamp of `amdsmi.egg-info`.
   Fix: copy it to a writable directory and install from there.
 * `requirements/build/rocm.txt` lags behind `main`: it pins torch 2.11/ROCm 7.1,
-  whereas `requirements/cuda.txt` is already at 2.13.0. We used 2.13.0+rocm7.2 —
+  whereas `requirements/cuda.txt` is already at 2.13.0. We used 2.13.0+rocm7.2 -
   matching the installed ROCm 7.2.4.
 
 ---
@@ -56,10 +56,10 @@ Minor issues that had to be worked around:
 | rocBLAS fp16 GEMM 4096³ | 23.22 TFLOPS |
 | Triton `tl.dot` fp16 2048³ (untuned) | 11.53 TFLOPS |
 
-RDNA2 has neither MFMA (CDNA) nor WMMA (RDNA3+) — there are no matrix units at all.
+RDNA2 has neither MFMA (CDNA) nor WMMA (RDNA3+) - there are no matrix units at all.
 Triton remains functional: `tl.dot` compiles and gives a correct result
 (max err 0.125 with fp16 accumulation), falling back to plain FMA/dot2.
-**This removes the main risk** — all Triton backends of vLLM (TRITON_ATTN,
+**This removes the main risk** - all Triton backends of vLLM (TRITON_ATTN,
 gated-delta-net, TurboQuant) are available in principle.
 
 ### Exchange between the cards
@@ -74,15 +74,15 @@ GPU1 (RX 6800 XT) ─ PCIe 16 GT/s x16 ┘
 The cause is visible in the KFD topology:
 
 ```
-node 2 (sienna_cichlid): p2p_links → only node 1 (CPU)
-node 3 (sienna_cichlid): p2p_links → only node 1 (CPU)
+node 2 (sienna_cichlid): p2p_links -> only node 1 (CPU)
+node 3 (sienna_cichlid): p2p_links -> only node 1 (CPU)
 ```
 
 The kernel does not declare a GPU↔GPU link, although Large BAR is enabled (BAR0 = 16 GB on both
-cards — this is not the cause). The cards are attached to different root ports of Haswell-EP;
+cards - this is not the cause). The cards are attached to different root ports of Haswell-EP;
 the driver does not bring up P2P through the root complex of Intel E5 v3.
 
-Consequence for vLLM: `QUICK_REDUCE`, `CUSTOM`, `SYMM_MEM` are unavailable —
+Consequence for vLLM: `QUICK_REDUCE`, `CUSTOM`, `SYMM_MEM` are unavailable -
 all of them require direct access to the neighbor's memory. Only `PYNCCL` remains,
 which stages data through the host.
 
@@ -96,16 +96,16 @@ Measured all-reduce (fp16, RCCL, correctness verified):
 | 64 MiB | 11.131 ms | 5.61 GiB/s |
 | 256 MiB | 43.857 ms | 5.70 GiB/s |
 
-The ceiling of ~5.7 GiB/s, against ~31.5 GB/s theoretical for PCIe x16 16 GT/s — the price
+The ceiling of ~5.7 GiB/s, against ~31.5 GB/s theoretical for PCIe x16 16 GT/s - the price
 of the double copy through the host.
 
 ### RCCL warnings to take into account
 
 Both concern system stability, not only speed:
 
-1. `kernel.numa_balancing = 1` — RCCL explicitly names this as a source of variability.
+1. `kernel.numa_balancing = 1` - RCCL explicitly names this as a source of variability.
    It can be disabled without a reboot: `sudo sysctl -w kernel.numa_balancing=0`.
-2. `iommu=pt` is absent from the kernel command line — RCCL warns that this
+2. `iommu=pt` is absent from the kernel command line - RCCL warns that this
    "can lead to system instability or hang". **Checked on 18.08: this is unrelated to our
    problems** (see §6.7); no reboot is needed.
    `~/enable-iommu-pt.sh` is kept in case it is needed.
@@ -117,14 +117,14 @@ Both concern system stability, not only speed:
 llama.cpp works with GGUF, vLLM does not (for this architecture). An
 HF checkpoint is needed: 27B in fp16 is ~54 GB against 32 GiB of VRAM. The 4-bit one was taken:
 
-**`philbert440/Qwen3.8-27B-W4A16-AWQ`** → `~/models/Qwen3.8-27B-AWQ`
+**`philbert440/Qwen3.8-27B-W4A16-AWQ`** -> `~/models/Qwen3.8-27B-AWQ`
 
 * format `compressed-tensors` / `pack-quantized`, W4A16, group 128, asymmetric
 * 18.7 GB (4-bit linear layers + fp16 embed/lm_head with a vocabulary of 248 320 + ViT)
-* `model-mtp.safetensors` — the MTP head is preserved
+* `model-mtp.safetensors` - the MTP head is preserved
 * the vision tower is kept in fp16 (in the `ignore` list)
 
-### Architecture — important for all three goals
+### Architecture - important for all three goals
 
 `Qwen3_5ForConditionalGeneration`, **hybrid**:
 
@@ -165,7 +165,7 @@ int4_per_token_head, int8_per_token_head, nvfp4
 ```
 
 **TurboQuant is implemented entirely in Triton** (`vllm/v1/attention/ops/turboquant_soa/`,
-`triton_turboquant_decode.py`, `triton_turboquant_store.py`) — not a single line of
+`triton_turboquant_decode.py`, `triton_turboquant_store.py`) - not a single line of
 CUDA C++. This is critical: on gfx1030 it is workable in principle, unlike
 paths that depend on CUTLASS or MFMA. `vllm/platforms/rocm.py` explicitly mentions
 turboquant in the backend selection logic.
@@ -177,10 +177,10 @@ A vLLM study (2 May 2026, H100) on quality:
 | Preset | Compression | Accuracy recovery | Throughput |
 |---|---|---|---|
 | fp8 | 2.0× | >98% | = BF16 |
-| turboquant_k8v4 | 2.4× | >98% | 75–80% |
-| turboquant_4bit_nc | ~3.4× | ~96% | 73–75% |
-| turboquant_k3v4_nc | ~3.7× | –20 pp on hard tasks | 66–73% |
-| turboquant_3bit_nc | ~3.8× | –20 pp | 66–73% |
+| turboquant_k8v4 | 2.4× | >98% | 75-80% |
+| turboquant_4bit_nc | ~3.4× | ~96% | 73-75% |
+| turboquant_k3v4_nc | ~3.7× | -20 pp on hard tasks | 66-73% |
+| turboquant_3bit_nc | ~3.8× | -20 pp | 66-73% |
 
 Their conclusion is: "fp8 as the typical choice, 4bit_nc only under memory shortage".
 
@@ -199,7 +199,7 @@ them that has ready-made Triton kernels and integration in vLLM.
 
 ## 5. KV offloading to RAM
 
-`OffloadingConnector` — **officially documented to support ROCm**
+`OffloadingConnector` - **officially documented to support ROCm**
 (`docs/features/kv_offloading_usage.md`).
 
 ```
@@ -225,17 +225,17 @@ sequence is still set by VRAM.
 
 ## 6. Launch problems on gfx1030 and their causes
 
-None of them is described in the vLLM documentation — all were found by measurement.
+None of them is described in the vLLM documentation - all were found by measurement.
 
 ### 6.1 `LLVM ERROR: Cannot select: intrinsic %llvm.amdgcn.fdot2.bf16.bf16`
 
 The model defaults to bfloat16 (as in the checkpoint). The Triton kernels
 lower `tl.dot` over bf16 to the instruction `v_dot2_bf16_bf16`, **which RDNA2
-does not have** — bf16 dot variants appeared only in gfx11. Compilation fails during
+does not have** - bf16 dot variants appeared only in gfx11. Compilation fails during
 the profiling run, and the worker dies without an understandable message.
 
 Fix: `--dtype float16`. RDNA2 has `v_dot2_f32_f16`, and the fp16 path
-compiles. Losing the bf16→fp16 range is not critical for inference with this model,
+compiles. Losing the bf16->fp16 range is not critical for inference with this model,
 but it is a trade-off, not an equivalent replacement.
 
 ### 6.2 The vision encoder requires 128 GiB
@@ -247,7 +247,7 @@ torch.OutOfMemoryError: Tried to allocate 128.00 GiB
 ```
 
 ViT got the `TORCH_SDPA` backend, which on gfx1030 has neither a flash- nor a
-memory-efficient kernel and falls back to the "mathematical" path — it materializes
+memory-efficient kernel and falls back to the "mathematical" path - it materializes
 the dense attention matrix in full.
 
 The reason SDPA was chosen is **a gap in the architecture classification** in
@@ -266,7 +266,7 @@ each branch checks one of these flags, so RDNA2 falls through to the final
 `return TORCH_SDPA`.
 
 This also explains the unresolved upstream bug
-[vllm#38107](https://github.com/vllm-project/vllm/issues/38107) —
+[vllm#38107](https://github.com/vllm-project/vllm/issues/38107) -
 "abnormally bad performance on gfx1030": the card takes the most generic path everywhere,
 because the platform does not recognize it.
 
@@ -284,15 +284,15 @@ torch.AcceleratorError: CUDA error: out of memory (hipErrorOutOfMemory)
 ```
 
 A 4-byte allocation fails. On ROCm 7.2.4 + gfx1030 this allocator mode
-does not work — do not enable it.
+does not work - do not enable it.
 
 ### 6.4 Multi-hour first launch: FLA autotuning
 
-The most serious finding. After fixing 6.1–6.3 the server came up, but
+The most serious finding. After fixing 6.1-6.3 the server came up, but
 hung during the profiling run: workers at 213% CPU, the GPU almost idle,
 the Triton cache grows by **one kernel per ~7 min**.
 
-What was being compiled was `chunk_gated_delta_rule_fwd_kernel_h_blockdim64` — the kernel of
+What was being compiled was `chunk_gated_delta_rule_fwd_kernel_h_blockdim64` - the kernel of
 gated delta net, that is, the path of the 48 linear layers. The cause is a combination of two things:
 
 * Without matrix units, Triton unrolls `tl.dot` into long FMA chains;
@@ -303,7 +303,7 @@ gated delta net, that is, the path of the 48 linear layers. The cause is a combi
 |---|---|
 | `chunk_scaled_dot_kkt.py` | 3 BK × 3 warps × 3 stages = **27** |
 | `solve_tril.py` | 4 warps × 4 stages = **16** ×3 sites |
-| `chunk_o.py` | BK × BV × warps × 3 stages — **dozens** |
+| `chunk_o.py` | BK × BV × warps × 3 stages - **dozens** |
 | `chunk_delta_h.py` | 2 × 2 × 2 = **8** |
 | `l2norm.py`, `cumsum.py`, `kda.py`, `wy_fast.py` | 11 more sites |
 
@@ -313,9 +313,9 @@ In total, 17 autotuning sites. At minutes per configuration this means hours.
 `is_rdna2` and `narrow_autotune()`, and all 17 sites are wrapped with it.
 Tile sizes (BK/BV/BS/BT) are kept, since they really affect speed;
 only `num_warps` and `num_stages` were collapsed to a single combination (4 warps,
-2 stages). For `chunk_delta_h` this is 8 → 2 configurations.
+2 stages). For `chunk_delta_h` this is 8 -> 2 configurations.
 
-The full search is restored by the variable `FLA_FULL_AUTOTUNE=1` — it will be needed
+The full search is restored by the variable `FLA_FULL_AUTOTUNE=1` - it will be needed
 if one has to look for optimal parameters specifically for RDNA2.
 
 This is most likely also the main component of
@@ -357,14 +357,14 @@ K and V tiles:
 2 × TILE_SIZE × HEAD_SIZE × element_size   (per stage)  +  Q block
 ```
 
-At `TILE_SIZE=32`, `HEAD_SIZE=256`, fp16 this is 32 KiB per stage — so two
+At `TILE_SIZE=32`, `HEAD_SIZE=256`, fp16 this is 32 KiB per stage - so two
 stages no longer fit. And head_size 256 is exactly what this model has.
 
 **Patch** in `vllm/v1/attention/ops/triton_unified_attention.py`: added
 `_rdna2_lds_limit()` and parameter selection for the limit directly before the kernel
 launch. The tile is reduced until it fits with two stages (16 instead of
-32 → 40 KiB); one stage remains the last resort, because without a pipeline there is nothing
-to hide memory latency. `num_warps` is fixed at 4 — 128 threads at
+32 -> 40 KiB); one stage remains the last resort, because without a pipeline there is nothing
+to hide memory latency. `num_warps` is fixed at 4 - 128 threads at
 256 VGPRs per SIMD.
 
 ### 6.7 ⚠️ KEY FINDING: RCCL collectives on this machine are unreliable
@@ -378,7 +378,7 @@ quantization, without GDN, head_dim 128) separated the causes cleanly:
 | **TP=1** | ` Paris. The capital of Italy is Rome. The capital of Spain is Madrid…` ✅ |
 | **TP=2** | ` dsp dsp dsp dsp dsp dsp dsp…` ❌ |
 
-The same model, the same kernels. **The problem is not in the model, nor in the gfx1030 kernels —
+The same model, the same kernels. **The problem is not in the model, nor in the gfx1030 kernels -
 it is in the tensor-parallel path.** The vLLM kernels (Triton attention, GEMM, fp16,
 sampling) work correctly on gfx1030.
 
@@ -420,18 +420,18 @@ Did not help: `NCCL_P2P_DISABLE`, `NCCL_SHM_DISABLE`, `NCCL_ALGO=Ring`,
 torch wheel. That is, this is not a question of choosing the transport or the algorithm.
 #### Cause: localized, the IOMMU hypothesis is refuted
 
-⚠️ At first I suspected DMA translation via IOMMU — RCCL warns at every start
+⚠️ At first I suspected DMA translation via IOMMU - RCCL warns at every start
 about a missing `iommu=pt`, and the kernel configuration confirmed this
 (`CONFIG_INTEL_IOMMU_DEFAULT_ON=y`, `DMA_LAZY`, passthrough disabled).
-**The check on 18.08 refuted this hypothesis — a reboot with `iommu=pt`
+**The check on 18.08 refuted this hypothesis - a reboot with `iommu=pt`
 is not needed:**
 
 * there are no DMAR errors in the log at all;
-* both cards are under one `dmar1` block, each in its own group — no asymmetry
+* both cards are under one `dmar1` block, each in its own group - no asymmetry
   at this level;
 * a direct test (`scratchpad/hostmem.hip`) showed that the GPU kernel **on both
   cards** reads and writes pinned host memory flawlessly, and both `mapped`
-  and `coherent` — that is, exactly the mechanism used by the RCCL transport —
+  and `coherent` - that is, exactly the mechanism used by the RCCL transport -
   is sound at the hardware level.
 
 Measurements over 20 iterations of each operation (18.08.2026, stock voltage):
@@ -467,10 +467,10 @@ Connected all rings, use ring PXN 0 GDR 1
 
 Thus this is a fault in **the inter-process part of the RCCL SHM transport** on this pair
 of cards, not in the hardware and not in the kernel. A counterexample that confirms this: llama.cpp
-computed correctly on both cards all night long — it exchanges data through the ordinary
+computed correctly on both cards all night long - it exchanges data through the ordinary
 `hipMemcpy`, without direct access of the GPU kernel to foreign buffers.
 
-#### Workaround in vLLM — works, tensor parallelism is brought up
+#### Workaround in vLLM - works, tensor parallelism is brought up
 
 Since `all_reduce` is reliable, the remaining operations are expressed through it:
 
@@ -486,7 +486,7 @@ The flag is registered in `vllm/envs.py` as `VLLM_ROCM_COLLECTIVES_VIA_ALLREDUCE
 workers only the `VLLM_*` variables known to it, so an unregistered variable
 does not reach them and the workaround silently stays off.
 
-The branch applies only on gfx103x — on other architectures the value is
+The branch applies only on gfx103x - on other architectures the value is
 ignored.
 
 #### Result
@@ -516,7 +516,7 @@ The prefix `host:pid:tid [0]` is the RCCL format, so it is this prefix that catc
 
 One component was removed: my emulation was first calling
 `torch.distributed.all_reduce`, whereas vLLM performs all_reduce through its own
-communicator `pynccl`. Two different RCCL communicators on one device — and the
+communicator `pynccl`. Two different RCCL communicators on one device - and the
 fatal error arrived right after the first activation of the workaround. After the
 switch to `self.all_reduce` (that is, to the same pynccl), things became noticeably better,
 but the failure remained periodic.
@@ -542,13 +542,13 @@ spread across everything that until now looked like separate problems:
 
 * **RCCL transport is only `SHM`,** that is, through host memory with the participation
   of CPU proxy threads. Hence 490 µs per exchange of 10 KiB.
-* **`NCCL_SHM_DISABLE=1` gives `illegal memory access`** — without SHM the library
+* **`NCCL_SHM_DISABLE=1` gives `illegal memory access`** - without SHM the library
   tries P2P, which does not exist. This is most likely the cause of §6.8.
 * **vLLM's own all-reduce is impossible:** it relies on IPC handles of device
   memory. On ROCm, vLLM does not even check P2P (it assumes XGMI), so
   `--disable-custom-all-reduce` is mandatory here.
 
-#### Collective failure — unstable, ~50/50
+#### Collective failure - unstable, ~50/50
 
 The most important clarification of §6.7. The corruption of `all_gather`/`reduce_scatter` **is not
 deterministic**: it is decided during initialization of the communicator and then remains
@@ -562,10 +562,10 @@ stable for the whole lifetime of the process (90 checks out of 90 either fail, o
 For this reason **all single measurements of RCCL switches are noise.** I was already
 caught by this: `NCCL_SHM_DISABLE`, `NCCL_SHM_LOCALITY`, `NCCL_PROTO=LL` in turn
 seemed to be remedies, but were not confirmed on repetition. Any check
-of the configuration here requires at least 6–8 runs.
+of the configuration here requires at least 6-8 runs.
 
 The `NCCL_DEBUG=INFO` logs with subsystems `INIT,GRAPH,TUNING` for a good and a
-bad run **match completely** — the same topology, the same 2 channels,
+bad run **match completely** - the same topology, the same 2 channels,
 the same rings. That is, this is not a choice of configuration, but a race during the establishment of the
 connection.
 
@@ -604,7 +604,7 @@ how exactly this happened, so as not to repeat it.
 |---|---|---|
 | 05:41 | `pkill -9` hung `kfd_process_wq_release` | plausible, but not verified |
 | 16:12 | lack of VRAM on the card driving the display at `UTIL=0.92` | **not confirmed** |
-| 17:23 | — | **over-temperature, emergency shutdown by the driver** |
+| 17:23 | - | **over-temperature, emergency shutdown by the driver** |
 
 At 17:23 the log stated the cause in plain text:
 
@@ -613,15 +613,15 @@ amdgpu 0000:04:00.0: ERROR: GPU over temperature range(SW CTF) detected!
 amdgpu 0000:04:00.0: ERROR: System is going to shutdown due to GPU SW CTF!
 ```
 
-Then the standard `systemd-shutdown` follows, with file system synchronization — that is,
+Then the standard `systemd-shutdown` follows, with file system synchronization - that is,
 it was not a freeze but a controlled emergency shutdown. I withdraw the VRAM hypothesis:
 RAM and swap were free, and after lowering `UTIL` to 0.86 VRAM had
-3 GiB of headroom — and the system shut down anyway.
+3 GiB of headroom - and the system shut down anyway.
 
 #### Why the overheating started exactly now
 
 This is a direct consequence of §7.3. Before graph capture, the cards spent most of their time
-**idling** on collectives — decode at 5 tokens/s meant that the GPU was mostly waiting.
+**idling** on collectives - decode at 5 tokens/s meant that the GPU was mostly waiting.
 The graphs raised decode to 17.5 tokens/s precisely by removing the idle time, and the cards
 for the first time went under a prolonged full load that the cooling did not withstand.
 
@@ -635,10 +635,10 @@ emergency abort at 95 °C):
 | 04:00.0 RX 6800 (limit 203 W) | 182 W | 95 °C and rising | 34 s |
 | 07:00.0 RX 6800 XT (limit 289 W) | 228 W | 95 °C and rising | 38 s |
 
-**Key observation:** at junction 95 °C the edge reading is only 76 °C — the gap
-17–19 °C. The standard fan curve follows the edge sensor, for which 76 °C is entirely
-normal, so the fan stayed at 40–45% and did not help. At **full** 3100
-rpm the 04:00.0 card still reached 95 °C, only in 80 s instead of 34 —
+**Key observation:** at junction 95 °C the edge reading is only 76 °C - the gap
+17-19 °C. The standard fan curve follows the edge sensor, for which 76 °C is entirely
+normal, so the fan stayed at 40-45% and did not help. At **full** 3100
+rpm the 04:00.0 card still reached 95 °C, only in 80 s instead of 34 -
 that is, the fan on its own is not enough.
 
 Lowering the power cap did not work: `power1_cap_min` = 186 W, while the card already
@@ -646,18 +646,18 @@ draws 182. A frequency limit works:
 
 | SCLK limit | Power | Junction, steady state (200 s) |
 |---|---|---|
-| 1900 MHz (before) | 182 W | 95 °C and rising → CTF |
-| **1600 MHz** | 135 W | **85–86 °C stable** |
-| 1350 MHz | 121 W | 79–80 °C stable |
+| 1900 MHz (before) | 182 W | 95 °C and rising -> CTF |
+| **1600 MHz** | 135 W | **85-86 °C stable** |
+| 1350 MHz | 121 W | 79-80 °C stable |
 
 #### Measures taken
 
-* `gpu-thermal-guard.service` — a watchdog that controls the fans **by
+* `gpu-thermal-guard.service` - a watchdog that controls the fans **by
   junction temperature**, not the edge (the standard curve does not do this), and
   emergency-resets SCLK to 1000 MHz at 93 °C. Under the same synthetic
-  load that previously led to CTF: 5 min, stable 85–86 °C,
+  load that previously led to CTF: 5 min, stable 85-86 °C,
   2700 rpm, the emergency reset was not needed.
-* `gpu-tune.sh`: `SCLK_MAX` 1900 → **1600**.
+* `gpu-tune.sh`: `SCLK_MAX` 1900 -> **1600**.
 * `gpu-hang-mitigations.sh` (from the post-mortem of 16:12, remains useful):
   `amdgpu.gpu_recovery=1`, `nmi_watchdog=1`, `kernel.hardlockup_panic=1`,
   `kernel.hung_task_panic=1`. Requires a reboot.
@@ -676,7 +676,7 @@ The loss of 22% speed is a deliberate price for the machine not to shut down. On
 long prefill (64k tokens), even 1900 MHz with the watchdog gave 93 °C, so
 a margin is needed.
 
-Separately, it is worth checking physically: the edge→junction gap of 17–19 °C on both
+Separately, it is worth checking physically: the edge->junction gap of 17-19 °C on both
 cards is large even for RDNA2, and 04:00.0 runs hotter than the XT at lower
 power. This looks like dried-out thermal paste or a constricted airflow between
 the two cards.
@@ -699,12 +699,12 @@ Everything is collected in `~/vllm-gfx1030.patch` (`git diff` in `~/vllm`).
 
 | File | Change |
 |---|---|
-| `vllm/platforms/rocm.py` | `_ON_GFX10` / `on_gfx10()` — recognition of RDNA2, which was missing; ViT on gfx103x goes to TRITON_ATTN instead of TORCH_SDPA |
+| `vllm/platforms/rocm.py` | `_ON_GFX10` / `on_gfx10()` - recognition of RDNA2, which was missing; ViT on gfx103x goes to TRITON_ATTN instead of TORCH_SDPA |
 | `.../flash_linear_attention/ops/utils.py` | `is_rdna2`, `narrow_autotune()` |
 | remaining 8 files in `ops/` | 17 sites `configs=[...]` wrapped in `narrow_autotune(...)` |
 
 Deliberately **not** done: gfx10 was not added to `_ON_RDNA`. The branches that check
-`on_rdna()` rely on matrix units (WMMA), which RDNA2 does not have —
+`on_rdna()` rely on matrix units (WMMA), which RDNA2 does not have -
 such a generalization would open the way to kernels that will not work here.
 
 ---
@@ -723,15 +723,15 @@ Measurements on RX 6800 (K=5120, group=128):
 
 | Tile (M×N×K) | M=2048, N=5120 | M=2048, N=17408 |
 |---|---|---|
-| 128×128×32 — MI300 branch, was active | 1.88 TFLOPS | 1.84 TFLOPS |
-| 128×32×64 — RDNA 3.5 branch | 3.77 TFLOPS | 3.56 TFLOPS |
-| **32×128×32 — selected** | **9.43 TFLOPS** | **9.53 TFLOPS** |
+| 128×128×32 - MI300 branch, was active | 1.88 TFLOPS | 1.84 TFLOPS |
+| 128×32×64 - RDNA 3.5 branch | 3.77 TFLOPS | 3.56 TFLOPS |
+| **32×128×32 - selected** | **9.43 TFLOPS** | **9.53 TFLOPS** |
 
 A 128×128 tile on RDNA2 does not fit into 256 VGPRs and spills to memory. A tile narrow
 in M and wide in N gives five times more.
 
-**Result:** prefill throughput 70 → **267.8 tokens/s**, that is, at the level of llama.cpp
-(270.8 with MTP). TTFT for 6000 tokens: 88.5 → 22.5 s.
+**Result:** prefill throughput 70 -> **267.8 tokens/s**, that is, at the level of llama.cpp
+(270.8 with MTP). TTFT for 6000 tokens: 88.5 -> 22.5 s.
 
 ### 7.1 The real cause of slow decoding (18.08, profile)
 
@@ -744,10 +744,10 @@ in its place:
 |---|---|---|---|
 | **`vllm::all_reduce`** | **53.7%** | 2580 | **490 µs** |
 | `wvSplitK_int4_g` (new decode kernel) | 15.3% | 5120 | 70 µs |
-| `aten::mm` (mostly prefill) | 14.6% | 980 | — |
-| rest (element-wise GDN operations) | ~16% | tens of thousands | 2–6 µs |
+| `aten::mm` (mostly prefill) | 14.6% | 980 | - |
+| rest (element-wise GDN operations) | ~16% | tens of thousands | 2-6 µs |
 
-129 collectives per token (2 per layer × 64) at 490 µs each — that is 63 ms of
+129 collectives per token (2 per layer × 64) at 490 µs each - that is 63 ms of
 exchange alone. Computation has nothing to do with it.
 
 **The root cause is hardware: there is no direct P2P between these cards.**
@@ -761,14 +761,14 @@ Therefore every RCCL collective has to go through host memory (`SHM` transport),
 no RCCL version will change this. This also explains the `illegal memory access` with
 `NCCL_SHM_DISABLE=1`: RCCL then tries P2P, which does not exist.
 
-A separately measured latency of `all_reduce` in a synchronous loop — 123–172 µs for
-10 KiB (although the PCIe ceiling here is ~5–10 µs). In the model this comes to 490 µs:
+A separately measured latency of `all_reduce` in a synchronous loop - 123-172 µs for
+10 KiB (although the PCIe ceiling here is ~5-10 µs). In the model this comes to 490 µs:
 the difference is the divergence of ranks, because in the `--enforce-eager` mode every step is
 thousands of separate kernel launches from Python.
 
 ### 7.2 Decode kernel: `wvSplitK_int4_g` enabled on gfx1030
 
-The vLLM tree has `rdna_hybrid_w4a16.py` — a hybrid: HIP skinny GEMM for M≤5
+The vLLM tree has `rdna_hybrid_w4a16.py` - a hybrid: HIP skinny GEMM for M≤5
 (decode) and Triton for larger M (prefill). It was gated off by the check
 `on_gfx1x()`, which is false for gfx1030, and in `csrc/rocm/skinny_gemms_int4.cu` the body of
 the kernel sits under `#if defined(__GFX11__) || defined(__GFX12__)`.
@@ -785,7 +785,7 @@ Micro-measurement after enabling (M=1, the same shapes):
 | down (K=8704, N=5120) | 494 µs | 49 µs | 10.1× |
 | o_proj (K=5120, N=5120) | 284 µs | 32 µs | 8.9× |
 
-Error against the reference dequantization — 3·10⁻⁴, that is, the kernel is correct.
+Error against the reference dequantization - 3·10⁻⁴, that is, the kernel is correct.
 ⚠️ The absolute "591 GB/s" figure here is overstated: 50 MiB of weights fit into the Infinity Cache
 (128 MiB) and are re-read from it. In the model, the ceiling is the real 419 GB/s
 (measured by copying a 512 MiB buffer).
@@ -797,14 +797,14 @@ Error against the reference dequantization — 3·10⁻⁴, that is, the kernel 
 | `TritonW4A16LinearKernel` (before) | 253.9 | 5.05 |
 | **`RDNAHybridW4A16LinearKernel`** | **315.9** | **5.35** |
 
-Prefill +24%, decode only +6% — exactly because decode is held back by collectives, not by
+Prefill +24%, decode only +6% - exactly because decode is held back by collectives, not by
 computation. A switch for comparisons: `VLLM_ROCM_DISABLE_HYBRID_W4A16=1`.
 
 ⚠️ Units. At first I concluded that prefill had dropped sixfold, because I measured "words/s" on
 random words, which tokenize quite differently. I will measure only in real
 tokens from `usage.prompt_tokens` (`scratchpad/bench2.py`).
 
-### 7.3 Graphs instead of eager mode — the largest lever on decode
+### 7.3 Graphs instead of eager mode - the largest lever on decode
 
 If 490 µs per collective is mostly waiting for the slower rank, then what cures it is
 not the transport but the elimination of divergence. In the `--enforce-eager` mode each decode step
@@ -820,20 +820,20 @@ Each decode sequence requires one Mamba cache block.
 Every sequence holds a GatedDeltaNet state block, and for graph capture
 there must be enough of them for all slots in the batch. It is sufficient to set `--max-num-seqs`.
 
-**Result — threefold:**
+**Result - threefold:**
 
 | Mode | Prefill throughput, tokens/s | Decode throughput, tokens/s |
 |---|---|---|
 | `--enforce-eager` | 316 | 5.35 |
 | **graphs (`EAGER=0`)** | **354** | **17.57** |
-| llama.cpp for comparison | 270.8 | 16.6–27.3 |
+| llama.cpp for comparison | 270.8 | 16.6-27.3 |
 
 So the suspicion was confirmed: decode was held back neither by computation nor by the
 exchange bandwidth, but by the divergence of ranks. This also explains why the kernel `wvSplitK_int4_g`
-gave only +6% — it accelerated what was not the bottleneck.
+gave only +6% - it accelerated what was not the bottleneck.
 
 **vLLM is now faster than llama.cpp in prefill, and in the lower part of the range in
-decode.** Stability: 6 cycles of 300 tokens — 17.3–17.4 tokens/s without dips.
+decode.** Stability: 6 cycles of 300 tokens - 17.3-17.4 tokens/s without dips.
 
 ### 7.4 Decode: what actually held it back
 
@@ -843,7 +843,7 @@ profile, rescued me.
 **False trail 1: "collectives are half the time".** The profile showed
 `ncclDevKernel` at 49.4% of GPU time (130 calls per token at 414 µs each), and this
 seemed an obvious bottleneck. I wrote my own all-reduce through
-pinned host memory (§7.5) — and got **only +8%**.
+pinned host memory (§7.5) - and got **only +8%**.
 
 The decisive measurement: disable the exchange altogether (`VLLM_ROCM_SKIP_ALL_REDUCE=1`,
 the model result is wrong in this case, but the timing is visible):
@@ -853,7 +853,7 @@ the model result is wrong in this case, but the timing is visible):
 | with exchange | 18.56 | 54.0 ms |
 | **without exchange at all** | **20.16** | 49.7 ms |
 
-So **all collectives together cost 4.3 ms per token — 8% of the step, not 50%.**
+So **all collectives together cost 4.3 ms per token - 8% of the step, not 50%.**
 The profiler counts the time of the waiting kernel as "occupancy", although during this time
 the neighboring card does useful work. The absolute numbers in the profile are inflated roughly fourfold
 (the step there 199 ms against 54 ms in reality).
@@ -874,7 +874,7 @@ it sped up what was not the bottleneck.
 Figures are for the safe 1600 MHz; at 1900 MHz (after replacing the thermal paste) it will be
 approximately 21.5.
 
-### 7.5 `lm_head` — the largest single gain
+### 7.5 `lm_head` - the largest single gain
 
 In this checkpoint `lm_head` is **not quantized** (it is in the `ignore` list):
 248320×5120 in fp16, that is, 1.18 GiB per card at TP=2, and it is read in full on
@@ -883,8 +883,8 @@ each decode step. On gfx1030, hipBLASLt picks for it a tile meant for large M:
 | | Time | Share of memory roofline (3.02 ms) |
 |---|---|---|
 | hipBLASLt | 16.44 ms | 18% |
-| `wvSplitK` (stock vLLM kernel) | 2.75 ms | ⚠️ **error 0.62 — the result is wrong** |
-| `LLMM1` (stock vLLM kernel) | 2.59 ms | ⚠️ **error 0.46 — the result is wrong** |
+| `wvSplitK` (stock vLLM kernel) | 2.75 ms | ⚠️ **error 0.62 - the result is wrong** |
+| `LLMM1` (stock vLLM kernel) | 2.59 ms | ⚠️ **error 0.46 - the result is wrong** |
 | **own kernel in Triton** | **3.38 ms** | **89%** ✅ error 3.3e-04 |
 
 The stock skinny kernels on gfx1030 build and run fast, but compute
@@ -910,7 +910,7 @@ Subtleties that may cause trouble:
 * **The step number is kept in memory, not in a kernel argument.** Arguments
   are frozen during graph capture, so an external counter would stay constant
   at every replay.
-* **Double buffering by step parity** — so that a rank that ran one step ahead
+* **Double buffering by step parity** - so that a rank that ran one step ahead
   does not overwrite what the neighbor has not yet read.
 * **A magic word in the segment.** Without it, rank 1 may attach to a segment from
   a previous (crashed) run, or start work before
@@ -920,7 +920,7 @@ Subtleties that may cause trouble:
 
 Disabled via `VLLM_ROCM_HOST_ALL_REDUCE=0`.
 
-### 7.7 Where the rest goes — and what I still do not know
+### 7.7 Where the rest goes - and what I still do not know
 
 The decode step is 52.8 ms. What has been measured reliably (by end-to-end A/B, not by profile):
 
@@ -930,7 +930,7 @@ The decode step is 52.8 ms. What has been measured reliably (by end-to-end A/B, 
 | CPU scheduling | ~0 | `--async-scheduling` changes nothing |
 | reading of weights (roofline) | ~18 ms | 7.63 GB per card ÷ 419 GB/s |
 
-**Key measurement — batch scaling:**
+**Key measurement - batch scaling:**
 
 | Simultaneous requests | Step | Total, tokens/s |
 |---|---|---|
@@ -938,7 +938,7 @@ The decode step is 52.8 ms. What has been measured reliably (by end-to-end A/B, 
 | 2 | 87 ms | 22.9 |
 | 4 | 185 ms | 21.6 |
 
-Each additional sequence adds 33–40 ms. If the bottleneck were the reading of the
+Each additional sequence adds 33-40 ms. If the bottleneck were the reading of the
 weights, they would be shared among requests almost for free. Hence **the main item is
 work per token, not per step**: the GDN layers, element-wise operations, concatenations.
 This also explains why MTP loses (below) and why batching almost does not help.
@@ -956,7 +956,7 @@ the recurrent kernel itself. Merging them into one is a separate task on the lay
 
 ### 7.8 MTP: the drafts are excellent, but the result is worse
 
-The MTP head in the checkpoint works and is **accepted at 91.1%** — this is very good.
+The MTP head in the checkpoint works and is **accepted at 91.1%** - this is very good.
 But decode drops from 18.9 to **5.6 tokens/s**.
 
 The cause is the same as in the table above: with `num_speculative_tokens=1` the main
@@ -968,11 +968,11 @@ chunked path. Graphs are nevertheless captured normally (FULL), so the problem i
 That is, MTP here will become useful only after the GDN path gets cheaper for several
 tokens. For now it is disabled.
 
-### 7.9 Full breakdown of the decode step — by disabling components, not by profile
+### 7.9 Full breakdown of the decode step - by disabling components, not by profile
 
 The profile under the FULL graph turned out to be unusable (§7.7), so the step was broken down
 by switching off parts in turn. Everywhere except the baseline, the model output is deliberately
-incorrect — only the time is measured (`VLLM_ROCM_ABLATE`, `VLLM_ROCM_SKIP_ALL_REDUCE`).
+incorrect - only the time is measured (`VLLM_ROCM_ABLATE`, `VLLM_ROCM_SKIP_ALL_REDUCE`).
 
 Step 53.6 ms, prompt 6794 tokens:
 
@@ -981,16 +981,16 @@ Step 53.6 ms, prompt 6794 tokens:
 | Quantized GEMM | 20.9 ms (39%) | 15.6 ms | 75% |
 | **Full attention** | **20.4 ms (38%)** | **0.13 ms** | **0.6%** |
 | `lm_head` | 6.3 ms (12%) | 3.0 ms | 48% |
-| Exchange between cards | 3.2 ms (6%) | — | — |
-| GatedDeltaNet kernels | 1.8 ms (3%) | — | — |
+| Exchange between cards | 3.2 ms (6%) | - | - |
+| GatedDeltaNet kernels | 1.8 ms (3%) | - | - |
 
-The sum is 52.6 against a step of 53.6 — the breakdown is complete. Checked for additivity: all
+The sum is 52.6 against a step of 53.6 - the breakdown is complete. Checked for additivity: all
 together give 199.89 tokens/s (5.0 ms).
 
 **Two conclusions, both contrary to my expectations.**
 
 ⚠️ **GatedDeltaNet does not need a speed-up.** It is 3% of the step. The decode branch is already
-economical — exactly two fused kernels per layer (`causal_conv1d_update` and
+economical - exactly two fused kernels per layer (`causal_conv1d_update` and
 `fused_recurrent_gated_delta_rule_packed_decode`), and the preparation of the inputs is
 wrapped in `@torch.compile(fullgraph=True)`. I had planned to rewrite exactly this part and
 would have wasted days on it for nothing. My earlier count of "~1650 small kernels per
@@ -1028,7 +1028,7 @@ the 419 GB/s of DRAM, but by the speed of the cache (about 1.9 TB/s). The margin
 
 ### 7.11 MTP: the cause of the failure is the same grid
 
-The first MTP attempt gave a drop of 18.9 → 5.6 tokens/s with an excellent acceptance rate of 91.1%.
+The first MTP attempt gave a drop of 18.9 -> 5.6 tokens/s with an excellent acceptance rate of 91.1%.
 My explanation at the time ("GDN drops from the recurrent path to the chunked one") was
 **false**: the speculative branch uses a different fused kernel,
 `fused_sigmoid_gating_delta_rule_update`.
@@ -1040,7 +1040,7 @@ use_3d = not (... or max_seqlen_q > 1 or ...)
 ```
 
 With speculation, 2+ tokens fall on each sequence, so vLLM switches to the
-2D path with the grid `(query_blocks × KV-heads)` — in our configuration this means
+2D path with the grid `(query_blocks × KV-heads)` - in our configuration this means
 **2 workgroups on 60 CUs** versus 128 in 3D.
 
 For comparison, [this project](https://huggingface.co/kingjones777/Qwen3.8-27B-ROCmFP4-STRIX-MTP-GGUF)
@@ -1049,13 +1049,13 @@ acceptance rate of 0.926, and separately notes that too large a number of drafts
 the optimum is `n=4`, while the default `n=16` halves the speed.
 
 Patch: allow the 3D path also for several query tokens
-(`VLLM_ROCM_ATTN_3D_SPEC`). This required enlarging the intermediate softmax buffers —
+(`VLLM_ROCM_ATTN_3D_SPEC`). This required enlarging the intermediate softmax buffers -
 they are indexed **by tokens**, but were allocated by the number of sequences.
 
 ### The int4-KV kernel costs 7.5 times more than int8
 
 The breakdown of the decode step showed that full attention takes ~20 ms against the memory
-ceiling of 0.13 ms — a gap of 150 times, the largest in the whole step. Measurements
+ceiling of 0.13 ms - a gap of 150 times, the largest in the whole step. Measurements
 inside the server are not suitable here: each point requires a restart, which takes
 9 min. Therefore the kernel was moved to a separate bench (`bench/attnbench.py`), which
 calls `unified_attention` directly on the decode shapes (12 Q heads, 2 KV heads,
@@ -1079,8 +1079,8 @@ RDNA2 there are no matrix units, `tl.dot` unrolls into ordinary FMA, and all
 additional arithmetic falls onto the critical path without any cover.
 
 In hindsight this also explains why raising the number of segments from 16 to 64
-gave such a noticeable gain (18.89 → 21.49 tokens/s): it was rescuing precisely this
-kernel — at 16 segments the int4 kernel cost 5.46 ms per layer, that is, 87 ms per step.
+gave such a noticeable gain (18.89 -> 21.49 tokens/s): it was rescuing precisely this
+kernel - at 16 segments the int4 kernel cost 5.46 ms per layer, that is, 87 ms per step.
 
 End-to-end check (prefill 6794 tokens, decode 150, SCLK 1600 MHz):
 
@@ -1099,14 +1099,14 @@ A caveat about the micro-bench itself: its absolute numbers are inflated. End-to
 disabling attention on int4 gives a difference of 10.2 ms per step, while the micro-bench for the same
 shapes shows 29 ms. It ranks the variants correctly (int4 versus int8,
 and in both cases the difference is several-fold), but as a source of absolute values it is not
-suitable — exactly the same trap as with the profile under the FULL graph. Any
+suitable - exactly the same trap as with the profile under the FULL graph. Any
 number one relies on must come from an end-to-end A/B.
 
 For completeness, the breakdown of the step on int4 (control 22.01 tokens/s = 45.4 ms):
 attention 10.2 ms, `lm_head` 6.1 ms, collectives 2.4 ms, GDN 1.4 ms.
 
 An attempt that did not work: to move the `tl.dot` operands in the int4 kernel from fp32 to
-fp16 (the int8 path does exactly this). The measurements did not change at all — 1.836 against
+fp16 (the int8 path does exactly this). The measurements did not change at all - 1.836 against
 1.828 ms per layer. It seems that Triton on AMD raises the operands to fp32 anyway
 when there are no matrix units, so the difference is not in the type of the operands, but in the unpacking of
 nibbles and the doubled number of multiplications. The patch was rolled back.
@@ -1161,9 +1161,9 @@ tokens per second):
 | without `lm_head` | 18.94 | 100% | 2.0 | 105.6 |
 | without GDN | 15.60 | ~91% | 1.909 | 122.4 |
 
-Hence attention in the MTP step is 39.4 ms against 2.81 ms in the regular one, `lm_head` —
+Hence attention in the MTP step is 39.4 ms against 2.81 ms in the regular one, `lm_head` -
 13.4 ms against 5.75 (the draft has its own head over the same vocabulary of
-248320), GDN — within the noise.
+248320), GDN - within the noise.
 
 But the main anomaly is another one: **a step with attention completely disabled costs
 79.6 ms**, whereas a regular step without attention takes 30 ms. That is, ~30 ms of excess
@@ -1171,14 +1171,14 @@ appears even before any attention, and it is exactly this that must be explained
 
 Hypotheses that were checked and rejected (so as not to return to them):
 
-1. *Loss of graph capture.* The log shows PIECEWISE=18 and FULL=10 —
+1. *Loss of graph capture.* The log shows PIECEWISE=18 and FULL=10 -
    the graphs are captured.
 2. *Attention drops to the 2D path.* `VLLM_ROCM_ATTN_3D_SPEC` is `True` by default, the condition
    `use_3d` is satisfied with two tokens, the grid comes out at 256 workgroups.
 3. *The multi-request attention path is pathological in itself.* The micro-bench on the same
    shapes gives at `qlen=2` exactly twice as much as at `qlen=1`
    (0.456 against 0.249 ms per layer), and does not grow further up to `qlen=5`. In the server, however,
-   the difference is fourteenfold — so the matter is not in the kernel itself.
+   the difference is fourteenfold - so the matter is not in the kernel itself.
 4. *KV format.* The switch to int8 gave a fourfold easing, but the MTP/baseline proportion
    remained the same.
 
@@ -1204,7 +1204,7 @@ The tile is set via `VLLM_ROCM_W4A16_TILE` ("M,N,K,warps[,stages]").
 | 32,128,32,8 | 2.68 |
 
 The optimum is sharp: any step to the side is two to four times worse. This is a sign of the
-register pressure limit — at 32×128 the accumulator takes 32 VGPRs per lane out of the
+register pressure limit - at 32×128 the accumulator takes 32 VGPRs per lane out of the
 available 256 per SIMD, and any doubling (BLOCK_M, BLOCK_N or BLOCK_K)
 pushes the kernel into register spilling.
 
@@ -1216,7 +1216,7 @@ what is needed is not another tile layout, but another arithmetic: int8 activati
 
 ### int8 activations (W4A8): the prerequisite is confirmed, gain 1.43×
 
-RDNA2 has `v_dot4_i32_i8` — four int8 multiplications with accumulation into int32 per
+RDNA2 has `v_dot4_i32_i8` - four int8 multiplications with accumulation into int32 per
 cycle, twice as many operations as `v_pk_fma_f16` gives. The question was whether
 Triton actually emits this instruction or silently raises the operands, as happened
 with the attempt to move the int4 attention kernel to fp16.
@@ -1231,12 +1231,12 @@ N=K=5120):
 | 128×128, K=32, 8 wavefronts | 13.82 | 22.17 |
 
 The instruction is used: int8 is 1.8 times faster. At the same time, the cost of
-unpacking the weights is visible — pure fp16 GEMM gives 14.17, and W4A16 with unpacking
+unpacking the weights is visible - pure fp16 GEMM gives 14.17, and W4A16 with unpacking
 gives 11.63, that is, dequantization costs ~18%.
 
 The W4A8 prototype (`bench/w4a8.py`) unpacks the nibble straight into int8
 (`nibble - 8` fits into the range), multiplies in int8, and applies the scales to the
-int32 accumulator once per group — since group_size=128 and BLOCK_K=32,
+int32 accumulator once per group - since group_size=128 and BLOCK_K=32,
 the accumulator is reset every four iterations. The arithmetic was checked against the reference in
 fp32: relative error 2.6e-04.
 
@@ -1247,21 +1247,21 @@ fp32: relative error 2.6e-04.
 | pure int8 without unpacking | 25.49 |
 
 1.43× on the first attempt. By estimate, GEMMs take ~72% of the prefill time
-(6794 tokens in 21.9 s — that is 8.4 TFLOPS per card at 11.63 in the kernels themselves), so
-end-to-end this would give approximately 311 → 400 tokens/s.
+(6794 tokens in 21.9 s - that is 8.4 TFLOPS per card at 11.63 in the kernels themselves), so
+end-to-end this would give approximately 311 -> 400 tokens/s.
 
 **What the prototype does not solve.** Still needed are an activation quantization kernel
-per token, repacking of the weights from the existing ExLlama format, and — most importantly —
+per token, repacking of the weights from the existing ExLlama format, and - most importantly -
 a check of the loss of accuracy. int8 activations are sensitive to outliers; for a 27B model
 this is a real risk, not a formality. This is already a change in the quality of answers, not
 only of speed, so the decision on integration remains with the owner.
 
 ### Freeze on 19.08 at 12:26: the culprit was not overheating but my method
 
-The machine hung completely during the MTP sweep. The first assumption — again
-temperature, as on 18.08 — was not confirmed: in the log of the previous
-boot there was not a single `SW CTF`, and the watchdog was running. Instead, at 12:26:24 —
-`page fault` **on both cards** at once, and at 12:43:20 —
+The machine hung completely during the MTP sweep. The first assumption - again
+temperature, as on 18.08 - was not confirmed: in the log of the previous
+boot there was not a single `SW CTF`, and the watchdog was running. Instead, at 12:26:24 -
+`page fault` **on both cards** at once, and at 12:43:20 -
 `svm_range_deferred_list_work [amdgpu] hogged CPU for >10000us 1024 times`.
 This is the same hang of the driver work queue as in the May case with
 `kfd_process_wq_release`.
@@ -1271,7 +1271,7 @@ The chain is as follows, and it is closed by my own tool:
 1. The vLLM start here fails in about half of the cases due to
    `hipErrorIllegalAddress` (§6.8).
 2. The process then gets stuck in the driver and **does not react to SIGTERM**.
-3. `vllm-stop.sh` honestly waits 40 seconds and applies SIGKILL — exactly what is
+3. `vllm-stop.sh` honestly waits 40 seconds and applies SIGKILL - exactly what is
    forbidden by the rule "do not kill vLLM abruptly".
 4. `vllm-start-retry.sh` does this up to five times for each point of the sweep,
    and the sweep has five points.
@@ -1293,7 +1293,7 @@ taken on one running server should be taken exactly this way
 (`bench/steps.py`), and sweeps with restarts should be kept short.
 
 Incidentally: after the reboot the kernel changed from 6.8.0-137 to 6.8.0-138,
-that is, the amdgpu driver is now different — the earlier observations about the frequency of
+that is, the amdgpu driver is now different - the earlier observations about the frequency of
 startup failures must be checked again.
 
 ### What one sweep point actually costs
@@ -1308,21 +1308,21 @@ looking at what it consists of. The breakdown from the log:
 | graph capture | 14 s | 3 s |
 | weight loading | 11 s | 6.8 s |
 
-The difference is fourteenfold — and it lies entirely in my hands: the cache
+The difference is fourteenfold - and it lies entirely in my hands: the cache
 `~/.cache/vllm/torch_compile_cache` is reset by **any edit of the sources of
 vLLM**, and I was editing them between sweeps. The rule is simple: first all the edits,
 then the sweep, and no editing in the middle of it. This is not only a saving of
-time — it is four times fewer starts, that is, four times fewer chances to hit
+time - it is four times fewer starts, that is, four times fewer chances to hit
 `hipErrorIllegalAddress` and hang the driver.
 
 The second part is the measurement itself. Calibrated on one running server
 (`bench/calib.py`):
 
 * **decode does not depend on the generation length**: 16 tokens give 32.20 tokens/s,
-  300 tokens — 31.91. The spread is 0.9%, so 32 tokens are enough.
-* **prefill depends on the prompt length** (attention is quadratic): 969 → 378.4,
-  1922 → 374.1, 3827 → 361.5, 5731 → 348.8 tokens/s. Below ~900 tokens the number
-  is distorted by overhead work (492 → 277.4) and is unsuitable.
+  300 tokens - 31.91. The spread is 0.9%, so 32 tokens are enough.
+* **prefill depends on the prompt length** (attention is quadratic): 969 -> 378.4,
+  1922 -> 374.1, 3827 -> 361.5, 5731 -> 348.8 tokens/s. Below ~900 tokens the number
+  is distorted by overhead work (492 -> 277.4) and is unsuitable.
 
 Hence the default setting 2000/32 instead of 6000/150. ⚠️ Figures for different lengths are
 **not comparable** with each other: measurements before 19.08 were taken at 6000/150.
@@ -1330,7 +1330,7 @@ Hence the default setting 2000/32 instead of 6000/150. ⚠️ Figures for differ
 ### Driver health watchdog: the log lies, the probe does not
 
 The first version of `gpu-health.sh` counted alarming lines in the kernel log
-(`hogged CPU` and similar) and proved too strict — it aborted a completely
+(`hogged CPU` and similar) and proved too strict - it aborted a completely
 working sweep. These messages also appear during normal cleanup after a
 failed start, when the cards are alive. Now the main check is functional:
 allocate memory and multiply a matrix on each card under `timeout`.
@@ -1353,21 +1353,21 @@ verified for all `n` from 1 to 8.
 
 **Race condition in `host_all_reduce.cu`.** The kernel ran in 8 blocks, but `__syncthreads()`
 and `__threadfence_system()` act within a single block. Block zero published the epoch,
-having written only its eighth of the data — the neighbor read the rest from the
+having written only its eighth of the data - the neighbor read the rest from the
 previous epoch (double buffering protects against the one before the last, not against the
 current one). A mirror-image failure: a block that read the epoch after publication
 took `my_epoch` one higher, chose another buffer and waited for an epoch
-that would not come in this call — an eternal hang of the kernel, that is, exactly the state
+that would not come in this call - an eternal hang of the kernel, that is, exactly the state
 from which there is no way out here without SIGKILL. Moved to a single block; added
 an acquire barrier before reading the neighbor's data and a 20 s limit on waiting.
 
 **The cause of the wrong results of `wvSplitK` was found.** In the log it was listed as
 "cause unknown". The macro that selects the launch configuration checks
-`on_gfx1x()`, which catches only gfx11/gfx12 — so gfx1030 fell into the wave64 branch and
+`on_gfx1x()`, which catches only gfx11/gfx12 - so gfx1030 fell into the wave64 branch and
 launched with `blockDim.x = 64`, that is, two wavefronts of 32, whereas
 the compiled reduction (`__shfl_xor(sum, 16)`) does not cross the wavefront. Lane 63
 saw only the sum of lanes 32..63, while the contribution of lanes 0..31 silently vanished; since
-the K loop steps by `THRDS * A_CHUNK`, so exactly half of K was lost — hence also the measured
+the K loop steps by `THRDS * A_CHUNK`, so exactly half of K was lost - hence also the measured
 error of 0.46. The neighboring int4 kernel works precisely because there
 `THRDS = 32` is fixed in the code.
 
@@ -1381,7 +1381,7 @@ After fixing the launch width:
 | memory ceiling | 3.03 ms | |
 
 `wvSplitK` is enabled. `LLMM1` remains disabled: it has a **separate** defect of the same
-nature — the inter-wavefront reduction reads only 16 wavefronts
+nature - the inter-wavefront reduction reads only 16 wavefronts
 (`qthreadid = threadid % 16`), while at wave32 and K=5120 there are twenty of them; it
 still gives 0.39-0.48.
 
@@ -1389,7 +1389,7 @@ still gives 0.39-0.48.
 separately (if one enables it and the other goes to RCCL, both cards hang); `close()` was
 never called, and each start left a segment in
 `/dev/shm` (12 found); `reduce_segments` received not the same `TILE_SIZE`
-as the main kernel — and this is exactly the path on which the attention tile sweeps ran;
+as the main kernel - and this is exactly the path on which the attention tile sweeps ran;
 during speculation two neighboring Q blocks wrote to one slot of `segm_max/expsum`
 with different values, silently inflating the softmax denominator.
 
@@ -1399,7 +1399,7 @@ with different values, silently inflating the softmax denominator.
 only 23 were genuine; the other 36 were `W`-level warnings from
 `triton_bundler` ("Cubin file … not found"), which torch itself handles by
 recompiling, while my wait pattern caught them by the substring `Traceback`.
-The server came up, the script killed it and started over — that is, the tool not only
+The server came up, the script killed it and started over - that is, the tool not only
 distorted the report, but itself created the very instability it supposedly measured, and
 that is precisely why the system went down twice. Now the sign of success is one
 ("Application startup complete"), and the sign of failure is the death of the process or
@@ -1412,23 +1412,23 @@ any guarantee. Now the bytes are counted against a threshold.
 
 **Two instruments diverged because of warm-up.** `bench.py` had no warm-up, whereas
 `steps.py` had one, so at each point the first measured the freshly started server, and the
-second — the warm one. After the fix they agree: 29.7 against 30.12 tokens/s.
+second - the warm one. After the fix they agree: 29.7 against 30.12 tokens/s.
 
 **The prompt determines draft acceptance more than the hardware.** At first it was
-one sentence repeated hundreds of times — acceptance reached 100%. Then
-a set of 20 sentences with repetition — the measurement showed 62.7% repeated
+one sentence repeated hundreds of times - acceptance reached 100%. Then
+a set of 20 sentences with repetition - the measurement showed 62.7% repeated
 5-grams. Now the sentences are assembled combinatorially (a space of ~64 thousand), and
 the repeatability fell to 38%. Any figure about MTP taken before this must be
 regarded as inflated.
 
 **The GPU health check checked nothing.** The condition `b != b` on the sum of `randn(1024,1024)`
 in fp16 passes both for overflow to infinity and for
-all-zero output — the classic sign of a damaged card. It was replaced with a
+all-zero output - the classic sign of a damaged card. It was replaced with a
 comparison against a reference computed on the CPU.
 
 ### The weight GEMMs at decode have no headroom (correction of my own conclusion)
 
-I twice called the GEMMs of the model body the largest headroom of the step — first wrongly considering
+I twice called the GEMMs of the model body the largest headroom of the step - first wrongly considering
 them "already at the limit" (overestimating the ceiling twofold), then the other way round,
 attributing to them 6.7 ms of headroom. Both times the error lay in the fact that I did not
 measure exactly the kernel that runs at decode.
@@ -1448,7 +1448,7 @@ A genuine measurement on the model's shapes, one line:
 | down 5120×8704 | 0.056 ms | 0.090 | 0.055 | 99% |
 | **total** | **0.181 ms** | 0.302 | 0.165 | **91%** |
 
-91% of the memory ceiling — there is nothing to gain here, and the own matvector (the same
+91% of the memory ceiling - there is nothing to gain here, and the own matvector (the same
 technique that won for `lm_head`) loses here by almost a factor of two.
 
 Recalculated budget of the step (29.89 ms, context 2883):
@@ -1467,7 +1467,7 @@ speculation.
 
 ⚠️ At the same time a defect of the measurement came to light: when `wvSplitK` was enabled on gfx10, it
 began returning the result earlier than the hook `VLLM_ROCM_ABLATE=lmhead`, and the
-point "without lm_head" silently stopped switching anything off — the breakdown showed
+point "without lm_head" silently stopped switching anything off - the breakdown showed
 0.63 ms instead of ~2.8. The hook was moved in front of all fast paths.
 
 ### MTP works: 50.7 tokens/s at n=2
@@ -1477,7 +1477,7 @@ a non-repeating prompt, `MAXSEQ=4`, `CTX=4096`:
 
 | mode | ms/step | tokens/step | accepted | tokens/s |
 |---|---|---|---|---|
-| without MTP | 29.26 | 1.00 | — | 34.18 |
+| without MTP | 29.26 | 1.00 | - | 34.18 |
 | **n=2** | **45.51** | **2.31** | 1.33 of 2 | **50.70** |
 | n=3 | 134.49 | 2.61 | 1.65 of 3 | 19.40 |
 | n=4 | 146.73 | 2.61 | 1.67 of 4 | 17.78 |
@@ -1491,7 +1491,7 @@ longer drafts have time to pay off.
 
 But at `n≥3` here it is not a decline but a **cliff**: the step jumps from 45.5 to 134 ms
 threefold, although the acceptance rate grows only slightly. And at `n=4` the output also
-degrades (`' France!!!!!!!!!!!'`) — that is, this is a correctness defect, not simply an
+degrades (`' France!!!!!!!!!!!'`) - that is, this is a correctness defect, not simply an
 unsuccessful mode. The analysis follows below.
 
 ### Remaining speed work
@@ -1500,7 +1500,7 @@ unsuccessful mode. The analysis follows below.
    The next lever is the own all-reduce through pinned host memory instead of the RCCL
    proxy threads (`hostmem.hip` proved that the kernels of both cards write to
    host memory correctly).
-2. **Pipeline parallelism** instead of tensor parallelism — 1 transfer per token instead of
+2. **Pipeline parallelism** instead of tensor parallelism - 1 transfer per token instead of
    128. `send/recv` works flawlessly here (3 runs × 100 checks, 0 errors),
    unlike the collectives. But PP=2 in vLLM still gives garbage and hangs (§6.10).
 3. MTP (`--speculative-config`) is not in use; the FLA kernels work on a narrowed
@@ -1513,24 +1513,24 @@ unsuccessful mode. The analysis follows below.
 ### Done
 
 - [x] PyTorch ROCm 7.2 with gfx1030 (official wheel, no patches)
-- [x] Triton `tl.dot` works on gfx1030 — 11.5 TFLOPS vs 23.2 in rocBLAS
+- [x] Triton `tl.dot` works on gfx1030 - 11.5 TFLOPS vs 23.2 in rocBLAS
 - [x] vLLM built with HIP for gfx1030 (51/51 targets)
 - [x] Seven separate problems found and fixed (§6)
-- [x] **Tensor parallelism works** — 27B on two cards, output correct
+- [x] **Tensor parallelism works** - 27B on two cards, output correct
 - [x] Context 262 144 is allocated (KV cache 397 444 tokens at `UTIL=0.86`,
       headroom 1.52×) **and really works**: the needle at the start of the prompt was found at
       12k, 25k and 50k tokens
-- [x] **Prefill throughput 276 tokens/s, decode throughput 13.7 tokens/s** (llama.cpp: 270.8 and 16.6–27.3).
-      Before: 70 and 5.06. The numbers are given for the safe 1600 MHz; at 1900 MHz —
+- [x] **Prefill throughput 276 tokens/s, decode throughput 13.7 tokens/s** (llama.cpp: 270.8 and 16.6-27.3).
+      Before: 70 and 5.06. The numbers are given for the safe 1600 MHz; at 1900 MHz -
       321 and 15.5, but this leads to overheating (§6.11)
 - [x] **Decode kernel `wvSplitK_int4_g` enabled on gfx1030** (§7.2)
-- [x] **Graph capture instead of `--enforce-eager`** — decode three times faster (§7.3)
+- [x] **Graph capture instead of `--enforce-eager`** - decode three times faster (§7.3)
 - [x] Cause of the emergency shutdowns found: overheating, not a software fault (§6.11)
 
 ### Long context: works, but slowly
 
 ⚠️ Yesterday's conclusion "long context does not work" is **withdrawn**. The prompt of 252k
-did not "hang" — it was being computed. Prefill throughput falls quadratically:
+did not "hang" - it was being computed. Prefill throughput falls quadratically:
 
 | Tokens in the prompt | Prefill throughput, tokens/s | Needle at the start |
 |---|---|---|
@@ -1540,38 +1540,38 @@ did not "hang" — it was being computed. Prefill throughput falls quadratically
 
 On this curve, a full prompt of 252k would take about **two hours**. That is exactly
 why 25 minutes of waiting looked like a freeze. `Running: 0 reqs` in the log
-I interpreted as proof of a blocked collective — that was a wrong interpretation.
+I interpreted as proof of a blocked collective - that was a wrong interpretation.
 
 ### Not done
 
-- [ ] Periodic `hipErrorIllegalAddress` at startup (§6.8, §6.10) — starting
+- [ ] Periodic `hipErrorIllegalAddress` at startup (§6.8, §6.10) - starting
       has to be done on the second attempt; worked around with `vllm-start-retry.sh`
-- [ ] KV cache offloading to RAM (`OffloadingConnector`) — not verified
+- [ ] KV cache offloading to RAM (`OffloadingConnector`) - not verified
 - [ ] **Hypothesis (12.09.2026, not confirmed): TP crash via `host_all_reduce`
-      could have caused `OffloadingConnector`.** At 13:27:19 both ranks went down —
+      could have caused `OffloadingConnector`.** At 13:27:19 both ranks went down -
       `RuntimeError: host_all_reduce: kernel gave up waiting for the neighbour (timeout
       20 s)`, `EngineDeadError`, systemd brought the service back up (`/metrics` counters
-      were reset). In `dmesg`, at exactly this moment —
+      were reset). In `dmesg`, at exactly this moment -
       `workqueue: svm_range_deferred_list_work [amdgpu] hogged CPU for
-      >10000us 32 times` — the driver subsystem of shared memory (SVM/HMM),
+      >10000us 32 times` - the driver subsystem of shared memory (SVM/HMM),
       which `OffloadingConnector` uses to offload KV into 32 GiB
       of RAM. This is only a temporal coincidence, not an established cause: one rank could
       get stuck on an operation with offload memory for longer than the 20-second
-      timeout, and the other one concluded that the "neighbour had died". the local client/context has nothing to do with it —
+      timeout, and the other one concluded that the "neighbour had died". the local client/context has nothing to do with it -
       `/context` showed 47% (122.2k/262.1k), the `anthropic_messages` fix
       worked correctly; the client simply got a dropped connection at the moment,
       when the backend was physically down. To check: whether the crash recurs under
       heavy offloading, or correlates with the size of `cpu_bytes_to_use`.
-- [ ] Comparison of KV preset quality — the test machine is ready (`kvsweep.sh`,
+- [ ] Comparison of KV preset quality - the test machine is ready (`kvsweep.sh`,
       perplexity on the same text), the run is not finished
-- [x] MTP via `--speculative-config` — works, but loses to the baseline (16.0 vs
+- [x] MTP via `--speculative-config` - works, but loses to the baseline (16.0 vs
       30.5 tokens/s at 91% acceptance). The extra ~85 ms per step is spent in host-side
       framework work between the draft and verification passes, not in the kernels.
       Fixing it means rewriting the speculative decoding scheduler in vLLM
 - [ ] W4A8: a kernel prototype gives 1.43× on GEMM (16.61 vs 11.63 TFLOPS).
       Still missing: the activation quantization kernel, weight repacking and the check
-      of accuracy loss — the last one decides whether this is acceptable at all
-- [ ] PP=2 gives garbage output and hangs (§6.10) — and this is the most natural mode for
+      of accuracy loss - the last one decides whether this is acceptable at all
+- [ ] PP=2 gives garbage output and hangs (§6.10) - and this is the most natural mode for
       a machine without P2P
 - [ ] Return to 1900 MHz after replacing the thermal paste (+22% performance)
 
@@ -1583,17 +1583,17 @@ I interpreted as proof of a blocked collective — that was a wrong interpretati
 # 27B, TP=2, context 262144, 4-bit KV
 CTX=262144 KV=int4_per_token_head bash ~/models/run-vllm-qwen.sh
 
-# stop (must go through this script — SIGKILL hangs the driver)
+# stop (must go through this script - SIGKILL hangs the driver)
 bash ~/models/vllm-stop.sh
 ```
 
-Variables: `CTX`, `KV`, `UTIL`, `BACKEND`, `DTYPE`, `MM` (1 — enable vision),
+Variables: `CTX`, `KV`, `UTIL`, `BACKEND`, `DTYPE`, `MM` (1 - enable vision),
 `OFFLOAD_GB`, `SPEC_N`, `EAGER`.
 
 
-## 20.08 — LDS limit in the skinny kernel: why speculative decoding died at 4 tokens
+## 20.08 - LDS limit in the skinny kernel: why speculative decoding died at 4 tokens
 
-Speculative decoding with two drafts gave 50.7 tokens/s, with three — 18.4, that is
+Speculative decoding with two drafts gave 50.7 tokens/s, with three - 18.4, that is
 **twice as slow as the baseline**. Guesses about the CUDA-graph mode, attention, lm_head, GDN and
 building the metadata were not confirmed even once; I had to put in a per-phase
 timing directly in `propose()` (`VLLM_ROCM_TIME_SPEC=N`, windowed report).
@@ -1609,20 +1609,20 @@ The breakdown of the step pointed to the culprit immediately:
 | outside `propose` | 8.5 | 6.1 |
 | **step** | **52.9** | **143.3** |
 
-The draft loop behaved flawlessly — the whole difference sat in the target pass, ×3.5 for
+The draft loop behaved flawlessly - the whole difference sat in the target pass, ×3.5 for
 one additional token.
 
 **Cause.** `wvSplitK_int4_g` keeps the activation in LDS, so it requires
 `K·M ≤ 32768` (64 KiB per workgroup, fp16). With TP=2 in `down_proj` K=8704 per
 rank, and the condition breaks exactly between M=3 (26112) and M=4 (34816). The layer moved to Triton
-and became more expensive, from 0.071 to 1.357 ms — multiplied by 64 layers. The microbenchmark setup
+and became more expensive, from 0.071 to 1.357 ms - multiplied by 64 layers. The microbenchmark setup
 (`bench/w4m.py`) predicted 19.2 ms at M=3 and 103.7 at M=4; the server showed
 21.0 and 104.2, that is, the diagnosis was not a guess.
 
 **Fix.** The dispatcher splits the multiplication **by tokens** instead of handing it to Triton:
 the activation rows are independent, so the weights are not copied. Splitting along K is also correct
-(verified, 2.9e-04), but there the copies of weight slices eat most of the gain
-— 0.304 vs 0.132 ms. The splitting cap is 64 tokens
+(verified, 2.9e-04), but there the copies of weight slices eat most of the gain -
+0.304 vs 0.132 ms. The splitting cap is 64 tokens
 (`VLLM_ROCM_W4A16_SPLIT_MAX`): above it, Triton finally wins.
 
 | M | before | after | |
@@ -1631,18 +1631,18 @@ the activation rows are independent, so the weights are not copied. Splitting al
 | 6 | 323.7 ms | 44.3 ms | 7.3× |
 
 End to end: n=3 from 18.4 to 46.5 tokens/s, n=4 from 17.8 to 37.7. But the best for
-a single request remains **n=2 — 50.5 tokens/s**: the third draft gives only +0.30
+a single request remains **n=2 - 50.5 tokens/s**: the third draft gives only +0.30
 tokens per step, and costs 10.3 ms.
 
 **The main point is not MTP.** The same threshold was crossed in plain decoding with
 four concurrent requests. Concurrent requests (`bench/conc.py`):
 +47% with four, +91% with eight.
 
-## 20.08 — attention pipeline at the prefill stage: one stage instead of two
+## 20.08 - attention pipeline at the prefill stage: one stage instead of two
 
 My own heuristic shrank the attention tile until two pipeline stages would fit.
 Measurements (`bench/attnbench.py --prefill`) say the opposite: on RDNA2 the software
-pipeline has nothing to hide the latency with — there is no asynchronous copy here,
+pipeline has nothing to hide the latency with - there is no asynchronous copy here,
 but doubled K and V tiles in LDS cut occupancy.
 
 | qlen | 16/2 (before) | 16/1 | 32/1 (after) |
@@ -1650,7 +1650,7 @@ but doubled K and V tiles in LDS cut occupancy.
 | 512 | 1.64 ms | 1.07 | 1.27 |
 | 2048 | 20.21 ms | 12.97 | **12.10** |
 
-For decoding the old rule stays — there the second stage helps a little
+For decoding the old rule stays - there the second stage helps a little
 (0.250 vs 0.265 ms at qlen=1, seq=8192).
 
 End to end the gain is visible only on long prompts, because attention is quadratic:
@@ -1660,9 +1660,9 @@ End to end the gain is visible only on long prompts, because attention is quadra
 | 4.4 thousand tokens | 359.2 tokens/s | 364.8 | +1.6% (noise) |
 | 22 thousand tokens | 252.1 tokens/s | **289.9** | **+15%** |
 
-## 20.08 — garbage output at n=4: a CUDA-graph bug
+## 20.08 - garbage output at n=4: a CUDA-graph bug
 
-With four drafts (5 tokens per step, padded to 8) the output is —
+With four drafts (5 tokens per step, padded to 8) the output is -
 a meaningless set of characters. Under `EAGER=1` the same server responds
 correctly, so the draft-rejection logic is sound; what breaks is exactly
 the graph capture/replay. It matters little in practice (n=4 is slower than
@@ -1671,7 +1671,7 @@ n=2 anyway), but this is a real correctness bug.
 ## Measurement tool errors found this time
 
 * **Module-level functions inserted before a class method break the class.**
-  `ast.parse` lets this through — the server crashed with `AttributeError`. Now, after
+  `ast.parse` lets this through - the server crashed with `AttributeError`. Now, after
   every edit to the vLLM sources, I check the set of class methods against `git HEAD`.
 * **The cumulative average in the timing** included the first calls with compilation
   by `torch.compile` and gave 438 ms/step at a real step of 53 ms. The report
@@ -1683,7 +1683,7 @@ n=2 anyway), but this is a real correctness bug.
   waited for each other, and the measurement did not start for ~35 minutes. Waiting is done only by
   a marker file.
 
-## 20.08 — softmax segments by context length
+## 20.08 - softmax segments by context length
 
 The number of softmax parallelization segments was constant (64 on gfx10). A constant
 number is bad in both directions: a segment is a chunk of KV, so with a short context
@@ -1694,24 +1694,24 @@ Measurements (`bench/attnbench.py`, int8-KV, qlen=1, ms per layer):
 
 | context | 64 | 128 | 256 | 512 |
 |---|---:|---:|---:|---:|
-| 4096 | 0.258 | 0.248 | 0.256 | — |
-| 16384 | 0.459 | **0.407** | 0.421 | — |
-| 32768 | 0.867 | 0.745 | **0.704** | — |
-| 131072 | — | 2.961 | **2.596** | 3.054 |
+| 4096 | 0.258 | 0.248 | 0.256 | - |
+| 16384 | 0.459 | **0.407** | 0.421 | - |
+| 32768 | 0.867 | 0.745 | **0.704** | - |
+| 131072 | - | 2.961 | **2.596** | 3.054 |
 
 The optimum holds near 128 tokens per segment; above 256 the reduction gets more expensive
 faster than the parallelization gains. Rule: `clamp(max_model_len/128, 64, 256)`,
 `VLLM_ROCM_SOFTMAX_SEGMENTS>0` overrides it.
 
-End to end, at a context of 22 thousand: decode 26.8 → **28.3 tokens/s** (+5.6%), prefill without
+End to end, at a context of 22 thousand: decode 26.8 -> **28.3 tokens/s** (+5.6%), prefill without
 changes (291 tokens/s), the output matches verbatim.
 
 **What remains open here.** Attention in decode takes 51.7 GB/s at a bandwidth
-419 GB/s — 12% of the possible. The suspected cause is occupancy: with head_size=256
+419 GB/s - 12% of the possible. The suspected cause is occupancy: with head_size=256
 the 16×256 accumulator in fp32 takes 128 VGPRs out of 256 per thread, so a SIMD fits
 only two wavefronts. This is the largest remaining headroom in decode.
 
-## 20.08 — one pipeline stage everywhere (correction of my own conclusion)
+## 20.08 - one pipeline stage everywhere (correction of my own conclusion)
 
 At first I split the rule: one stage for prefill, two for decode. The basis
 was ONE comparison at seq=8192, where 16/2 gave 0.250 ms versus 0.265 for 16/1.
@@ -1728,7 +1728,7 @@ A broader sweep showed that this was noise:
 One stage is better or equal everywhere. The rule is reduced to one case.
 
 Together with the segment rule, attention in decode at 32 thousand fell from 0.867 to
-0.577 ms per layer (1.50×), at 128 thousand — 2.100 instead of ~3.3.
+0.577 ms per layer (1.50×), at 128 thousand - 2.100 instead of ~3.3.
 
 End to end (context 32768, MAXSEQ=2, output matches verbatim):
 
@@ -1746,7 +1746,7 @@ matrix units on RDNA2 the gain here would come only from manual vectorization un
 `v_dot2_f16`. My assumption about register pressure was wrong: the accumulator
 16×256 in fp32 on 128 threads is 32 VGPRs per thread, not 128.
 
-## 20.08 — int4-KV: the culprit was not unpacking but the Hadamard fallback path
+## 20.08 - int4-KV: the culprit was not unpacking but the Hadamard fallback path
 
 The log above records that int4 is more expensive than int8 because of nibble unpacking
 and a doubled split-dot. That explanation is wrong in its main point: it predicts growth
@@ -1760,12 +1760,12 @@ The constant overhead is the Hadamard transform, which int4 needs for Gaussianiz
 asymmetric quantization. The dispatcher has three levels: the hadacore kernel (CUDA only),
 Triton kernel (**only d<=128**, because it keeps H in LDS: at d=256 that is 128 KiB against
 64 KiB per workgroup on RDNA2) and the fallback "butterfly" on PyTorch. In Qwen3.5
-head_size=256, so on ROCm it was exactly the "butterfly" that ran — a loop of 8 steps, each with
+head_size=256, so on ROCm it was exactly the "butterfly" that ran - a loop of 8 steps, each with
 view/stack/reshape, that is ~24 kernel launches and full tensor copies ON EACH
 attention call.
 
 H is symmetric, so the unnormalized WHT is simply `x @ H`, in one kernel launch:
-**0.039 ms against 0.629** (16×), discrepancy 6.6e-04 — fp16 rounding,
+**0.039 ms against 0.629** (16×), discrepancy 6.6e-04 - fp16 rounding,
 immaterial before quantization to int4.
 
 Second: the int4 kernel did not set `num_stages`, so Triton took 3. An isolated
@@ -1779,15 +1779,15 @@ segments changed AT ONCE, and drew a wrong conclusion) showed a dependence on le
 | seq=32768, 64 segm. | 1.977 | **1.433** |
 | seq=32768, 256 segm. | 1.588 | **1.225** |
 
-One stage costs ~2% at short context and gains 30–38% at long context.
+One stage costs ~2% at short context and gains 30-38% at long context.
 
 Together: int4 attention from 1.742 to **0.596** ms per layer at 4096 (2.92×) and from 1.922 to
 **1.233** at 32768 (1.56×). The model output with int4 matches int8 verbatim.
 
 int8 is still faster where memory suffices, but for context 262144 int4
-remains the only option — and now it is three times cheaper.
+remains the only option - and now it is three times cheaper.
 
-## 20.08 — int4 + speculative decoding: the 2D path made decode four times slower
+## 20.08 - int4 + speculative decoding: the 2D path made decode four times slower
 
 The final check of the FULL matrix of modes (int8/int4 × baseline/MTP) showed
 an anomaly that the three previous runs did not see, because they ran these axes one at a time:
@@ -1816,21 +1816,21 @@ possible context.
 **A lesson about method.** The axes must be checked in combination, not one by one. The error
 sat exactly in the cell that none of the three previous runs touched.
 
-## 20.08 — review cycle by subagents: what was found and what came of it
+## 20.08 - review cycle by subagents: what was found and what came of it
 
 ### A correctness error that I introduced myself
 
 Having fixed the `query_mask_0` mask in `triton_unified_attention.py`, I did not carry
-the fix into the COPY of the kernel — `int4_per_token_head.py`. In the same session I enabled for
+the fix into the COPY of the kernel - `int4_per_token_head.py`. In the same session I enabled for
 int4 the 3D path under speculation, that is, exactly the condition under which the error surfaces:
 with BLOCK_M=16 and 6 Q heads per KV the tail rows give the `query_pos` of the neighbouring
 block, two blocks write into one slot `segm_max/expsum`, and the softmax denominator
-is corrupted. The end-to-end test showed correct text — the collision is nondeterministic,
+is corrupted. The end-to-end test showed correct text - the collision is nondeterministic,
 so the test proved nothing. Fixed; after that, three identical runs in a row.
 
 ### The largest omitted item: lm_head is not quantized
 
-`lm_head` is listed in `quantization_config.ignore` of the AWQ recipe and stored in bf16 —
+`lm_head` is listed in `quantization_config.ignore` of the AWQ recipe and stored in bf16 -
 [248320, 5120], 2.37 GiB, together with `embed_tokens` that is 28% of the file. I measured it as
 "2.82 ms, at the roofline" and stopped there: the roofline bound was computed correctly, but I did not ask
 why the weights there are five times larger than in the other layers. With MTP the head runs THREE times per
@@ -1842,44 +1842,44 @@ Measured on REAL weights (`bench/lmq.py`, shape of one rank 124160×5120):
 |---|---:|---:|
 | time | 2.512 ms | **0.815 ms** (3.08×) |
 | weights per rank | 1212 MiB | 322 MiB |
-| relative error | — | 10.4% |
-| top-1 match | — | 100% |
-| top-10 overlap | — | **70–80%** |
+| relative error | - | 10.4% |
+| top-1 match | - | 100% |
+| top-10 overlap | - | **70-80%** |
 
 The gain of ~5.1 ms out of a step of 45.9 ms with MTP (+11%) plus 0.89 GiB VRAM per rank.
 **Not enabled.** Naive RTN distorts the distribution: top-1 holds, while top-10
-matches only in 70–80% — for greedy decoding almost unnoticeable, for
+matches only in 70-80% - for greedy decoding almost unnoticeable, for
 sampling with temperature, no. The head is not in `ignore` by accident; doing this
 correctly means calibrating it (AWQ scales the important channels), that is, changing
-the weights — a separate task and a separate decision.
+the weights - a separate task and a separate decision.
 
 ### Constant cost of a kernel in the graph: ~3.2 µs
 
 An empty Triton kernel in a CUDA graph costs 3.2 µs regardless of the grid and the number
 of arguments; the same kernel from Python costs 62 µs. So in decode the NUMBER
 of kernels matters, not their size: ~640 launches per step is at least 2 ms of pure
-dispatch. This explains why tuning GDN is useless — there are exactly two kernels per layer,
+dispatch. This explains why tuning GDN is useless - there are exactly two kernels per layer,
 both at 96% of the memory roofline (404 GB/s out of 419 available).
 
 ### Minor items I deliberately did NOT change
 
-* `b.contiguous()`/`a.contiguous()` in the GDN wrapper — 0.32 ms per step at batch
+* `b.contiguous()`/`a.contiguous()` in the GDN wrapper - 0.32 ms per step at batch
   of 8 (less than 0.1%), but the same call also goes into the chunked prefill path, which
   I did not check. The risk exceeds the gain.
-* `torch.zeros` per layer — 0.15 ms (0.5%), and the comment in the code explicitly warns
+* `torch.zeros` per layer - 0.15 ms (0.5%), and the comment in the code explicitly warns
   against replacing it with `empty` (PR #28182).
 
-## 20.08 — segment buffers: two errors in a row, both caught by the log
+## 20.08 - segment buffers: two errors in a row, both caught by the log
 
 The `_segments_for` rule gave 256 segments, but the startup log showed that
 in fact 64 were taken: the memory budget cut them, because the buffers were counted by
-`seq_threshold_3D` (48–66 rows), and this is the grid-selection threshold, not the limit on the number
+`seq_threshold_3D` (48-66 rows), and this is the grid-selection threshold, not the limit on the number
 of sequences. The number of tokens cannot be more than
-`min(threshold, max_num_seqs) × (1 + num_spec)` — at MAXSEQ=8 this is 24 rows, not 144.
+`min(threshold, max_num_seqs) × (1 + num_spec)` - at MAXSEQ=8 this is 24 rows, not 144.
 
-I fixed the calculation — and the log showed a SECOND error: the budget was already counting by
+I fixed the calculation - and the log showed a SECOND error: the budget was already counting by
 the new `segm_rows`, but the `torch.empty` calls themselves kept the old expression. That is, the code
-thought it took 75 MiB, but it took 435. At MAXSEQ=16 — 599 MiB.
+thought it took 75 MiB, but it took 435. At MAXSEQ=16 - 599 MiB.
 
 | MAXSEQ | before | after |
 |---|---:|---:|
@@ -1887,7 +1887,7 @@ thought it took 75 MiB, but it took 435. At MAXSEQ=16 — 599 MiB.
 | 16 | 599 MiB | **145 MiB** |
 
 ⚠️ These buffers are allocated AFTER memory profiling, so they are not included in the calculation
-of the available KV cache — the freed amount goes to the safety margin, not to the cache.
+of the available KV cache - the freed amount goes to the safety margin, not to the cache.
 That is why their size is now printed at startup.
 
 **Lesson.** Both errors were a divergence of the code from its own self-description, which
@@ -1914,11 +1914,11 @@ printed junk.
 ### Practical MAXSEQ limit with speculation (CTX=32768)
 
 `MAXSEQ=32` does not come up: there is not enough memory for the KV cache (the draft model
-plus 3.60 GiB for the graphs). This is NOT a regression from the segment rule — with the old 64
+plus 3.60 GiB for the graphs). This is NOT a regression from the segment rule - with the old 64
 the result is the same (-0.07 GiB). It works up to 24 inclusive; without speculation 32
 comes up and gives 92 thousand KV tokens.
 
-## 20.08 — prefill: unpack the weights and call hipBLASLt
+## 20.08 - prefill: unpack the weights and call hipBLASLt
 
 The largest finding of the second review cycle. The fused W4A16 kernel keeps in one
 loop over K both the nibble unpacking, and the scales, and `tl.dot`. RDNA2 has no
@@ -1938,7 +1938,7 @@ The threshold depends on the layer shape (measured, the gain of unpacking agains
 | gate_up | **0.60×** | 0.85× | 1.10× | 1.00× | 1.32× | 1.47× |
 | down | **0.64×** | 0.83× | 1.11× | 1.09× | 1.46× | 1.59× |
 
-Below 256 the wide layers lose — the unpacking does not amortize. At 384
+Below 256 the wide layers lose - the unpacking does not amortize. At 384
 the result is unstable. A stable gain from 512; this is also the default value
 (`VLLM_ROCM_W4A16_DEQ_MIN`, 0 disables it).
 
@@ -1954,18 +1954,18 @@ The cost is a shared buffer for the largest weight (17408×5120 fp16 = 178 MiB p
 It is allocated at the first prefill, that is, already during memory profiling,
 so it is included in the calculation of the available KV cache.
 
-## 20.08 — the host-all-reduce timeout silently returned garbage
+## 20.08 - the host-all-reduce timeout silently returned garbage
 
 The review found a hole in the code that I wrote earlier in this series of work.
 On a 20-second timeout of waiting for the neighbour, the kernel set the flag
-`aborted` — and **nobody read it**. It then calmly summed
+`aborted` - and **nobody read it**. It then calmly summed
 `peer->data[buf]`, that is, the neighbour's buffer from TWO epochs back (double
 buffering repeats the buffer every other time), and returned a plausible but
 wrong number. Worse: after that the epochs are out of sync forever, so
 every next call would spin for a full 20 s and return garbage.
 
 Fixed in two layers:
-* the kernel, on giving up, no longer touches the neighbour's buffer — it writes only its own contribution;
+* the kernel, on giving up, no longer touches the neighbour's buffer - it writes only its own contribution;
 * the host checks the flag at the start of EVERY call (the slot lies in memory
   shared by the host and the device, so the read is free) and fails with an explanation.
 
@@ -1975,17 +1975,17 @@ have time to leave the server.
 ## From the second cycle
 
 **Closed by numbers, it turned out to be a dead end:**
-* logit processing and sampling at vocab 248320 — ~0.45 ms per MTP step of 45–53,
+* logit processing and sampling at vocab 248320 - ~0.45 ms per MTP step of 45-53,
   that is 1%; penalties and top-p/top-k at `temperature=0` are not applied at all;
-* GDN at prefill — 223 ms per portion against ~4.0 s in GEMM, that is 5%;
-* the host loop — async scheduling is enabled AUTOMATICALLY (`qwen3_5_mtp` is in
+* GDN at prefill - 223 ms per portion against ~4.0 s in GEMM, that is 5%;
+* the host loop - async scheduling is enabled AUTOMATICALLY (`qwen3_5_mtp` is in
   `MTPModelTypes`), there are no synchronizations in the hot loop;
-* draft acceptance 1.33 of 2 — there is no lever: at `temperature=0` the draft
+* draft acceptance 1.33 of 2 - there is no lever: at `temperature=0` the draft
   is chosen by `argmax`, and neither a draft temperature nor `draft_sample_method`
   exists. This is the real accuracy of the MTP head.
 
-**Deliberately did not introduce:** quantization of `lm_head` (measured 2.512 → 0.815 ms, but
-naive RTN gives a top-10 overlap of only 70–80% — calibration is needed, that is, a change of
+**Deliberately did not introduce:** quantization of `lm_head` (measured 2.512 -> 0.815 ms, but
+naive RTN gives a top-10 overlap of only 70-80% - calibration is needed, that is, a change of
 weights); `.contiguous()` and `torch.zeros` in the GDN wrapper (0.32 and 0.15 ms, the risk
 exceeds the gain).
 
@@ -1995,7 +1995,7 @@ exceeds the gain).
 `rdna2_decode_attn.py` was moved to drafts; the gate `should_use_rdna2_matvec`
 let through bf16, which does not exist on RDNA2.
 
-## 20.08 — the last two measurements of the second cycle
+## 20.08 - the last two measurements of the second cycle
 
 **`use_local_argmax_reduction: true`** (in `--speculative-config`; switch
 `SPEC_LOCAL_ARGMAX=0`). Instead of all-gather of the full logits ([1, 124160] fp16 =
@@ -2006,7 +2006,7 @@ let through bf16, which does not exist on RDNA2.
 | decode throughput, 2.9 thousand | 50.49 tokens/s | **51.32** |
 | decode throughput, 22 thousand | 37.3 | **39.3** |
 
-**Collectives at prefill — the hypothesis was NOT confirmed.** It was assumed that they
+**Collectives at prefill - the hypothesis was NOT confirmed.** It was assumed that they
 eat ~23% of the unexplained prefill time (128 exchanges of 21 MiB per portion).
 The measurement with `VLLM_ROCM_SKIP_ALL_REDUCE=1` (the output is wrong, but the time is honest):
 
@@ -2019,11 +2019,11 @@ That is, **6%**, not 23%. Overlapping the exchange with computation for the sake
 fully) is not worth it; the direction is closed. The unexplained remainder of the prefill time lies
 elsewhere.
 
-## 20.08 — third cycle: the transposed unpacking buffer
+## 20.08 - third cycle: the transposed unpacking buffer
 
 `hipBLASLt` for the transposed second multiplier takes a slower algorithm.
 The unpacking wrote the buffer as `[N, K]`, and then `torch.mm(x, w.t())` followed.
-Writing `[K, N]` right away costs nothing — the writes stay fused, because the BN
+Writing `[K, N]` right away costs nothing - the writes stay fused, because the BN
 adjacent elements along N go consecutively.
 
 The gain of unpacking against the fused kernel, before and after transposition:
@@ -2036,7 +2036,7 @@ The gain of unpacking against the fused kernel, before and after transposition:
 | gate_up, after | 0.67× | **1.11×** | **1.46×** | 1.62× | **1.74×** |
 | down, after | 0.67× | 0.87× | 1.16× | 1.50× | **1.66×** |
 
-This made it possible to lower the threshold `VLLM_ROCM_W4A16_DEQ_MIN` from 512 to 256 — important
+This made it possible to lower the threshold `VLLM_ROCM_W4A16_DEQ_MIN` from 512 to 256 - important
 for concurrent requests: in the range 27…511 tokens the dispatcher behaved badly
 (splitting by tokens rereads all the weights ⌈M/3⌉ times, above 64 everything fell to
 the fused kernel).
@@ -2048,26 +2048,26 @@ End to end (MAXSEQ=8, CTX=32768, MTP n=2, output verbatim identical):
 | prefill throughput, 3 thousand | 378.1 tokens/s | 478.5 | **539.1** |
 | prefill throughput, 22 thousand | 280.4 | 329.7 | **356.5** |
 | decode throughput | 50.55 | 50.37 | 50.84 |
-| 8 concurrent | 25.0 | — | **27.7** |
+| 8 concurrent | 25.0 | - | **27.7** |
 
-## 20.08 — all-reduce timeout: the check stood where it does not execute
+## 20.08 - all-reduce timeout: the check stood where it does not execute
 
 The fix from the previous cycle (a host-side `TORCH_CHECK` on the flag
 `aborted`) had a defect, which the next review found: **the host function does not
 execute under CUDA-graph replay**, and decode goes precisely through the graph. That is, on
 the working path the timeout would still silently give a wrong output, and in the queue
-would remain dozens of kernels of 20 s each — that is, stopping the server would come down to
+would remain dozens of kernels of 20 s each - that is, stopping the server would come down to
 SIGKILL, that is, to the same forbidden condition that the timeout is meant to prevent.
 
 A sticky check ON THE DEVICE was added, at the entry of the kernel: after an abort, all subsequent
 exchanges complete instantly, without reading the neighbour's buffer.
 
-## 20.08 — `narrow_autotune` silently chose the smallest num_warps
+## 20.08 - `narrow_autotune` silently chose the smallest num_warps
 
 My own filter contained `getattr(c, "num_stages", 2)`, that is, a calculation on
 the fallback value 2. But `triton.Config` **always** has this field, and by default it is
 3. So in the lists that iterate only over warps, the filter `stages=(2,)` swept everything away,
-and the fallback `configs[:1]` triggered — the smallest `num_warps`. Silently, in
+and the fallback `configs[:1]` triggered - the smallest `num_warps`. Silently, in
 the hot GDN kernels: `cumsum`, `kda`, `l2norm`.
 
 Now, if nothing remained after the stages, it is narrowed only by warps.
@@ -2078,7 +2078,7 @@ once stuck to the SPDX line and destroyed it.
 ## The largest deferred opportunity: a two-stage argmax for lm_head
 
 The head is unquantized ([248320, 5120] fp16, 1.18 GiB per rank), and with MTP n=2
-it is read THREE times per step — 3.81 GB out of ~11 GB of step traffic. The kernel is already at 89% of the roofline
+it is read THREE times per step - 3.81 GB out of ~11 GB of step traffic. The kernel is already at 89% of the roofline
 memory, so it can be sped up only by reading fewer bytes.
 
 The idea: keep an int8 copy IN ADDITION to fp16. The screening pass reads
@@ -2086,17 +2086,17 @@ The idea: keep an int8 copy IN ADDITION to fp16. The screening pass reads
 candidates are the rows where `approximation+bound ≥ max(approximation−bound)`; they
 are recomputed exactly in fp16. The weights do not change, top-1 is bitwise the same.
 
-Measured on real weights: qlen=1 — 3.352 → **1.448** ms (2.32×),
-qlen=3 — 3.696 → **2.435** ms (1.52×). Candidates 154–1539 out of 124160.
-Estimate: the MTP step 45 → 40 ms, that is **51.3 → 57.7 tokens/s (+12.5%)**.
+Measured on real weights: qlen=1 - 3.352 -> **1.448** ms (2.32×),
+qlen=3 - 3.696 -> **2.435** ms (1.52×). Candidates 154-1539 out of 124160.
+Estimate: the MTP step 45 -> 40 ms, that is **51.3 -> 57.7 tokens/s (+12.5%)**.
 
 **Why it is not introduced.** The scheme gives an exact ARGMAX, but not an exact vector
 of logits. With `temperature > 0` the sampler needs the full vector, so embedding
-this is possible only at the sampler level and only for the greedy path — this is an invasive
+this is possible only at the sampler level and only for the greedy path - this is an invasive
 change in a place sensitive to correctness, plus +0.59 GiB VRAM per rank at the expense of
 the KV cache. This decision deserves separate consideration, not a silent introduction.
 
-## 20.08 — final numbers of the session
+## 20.08 - final numbers of the session
 
 Configuration `MAXSEQ=8 CTX=32768`, each mode run twice (the output verbatim
 matches between runs):
@@ -2107,28 +2107,28 @@ matches between runs):
 | MTP n=2 | 88 thousand | 543.2 | 356.2 | **50.9** | 37.4 |
 | int4-KV + MTP | **60 thousand** | 466.3 | 212.0 | 47.1 | 36.6 |
 
-Compared with the start of work on gfx1030: prefill throughput 311 → 551 tokens/s (short) and
-252 → 373 (at 22 thousand), decode throughput 30.3 → 33.8 without speculation and 50.9 with it.
+Compared with the start of work on gfx1030: prefill throughput 311 -> 551 tokens/s (short) and
+252 -> 373 (at 22 thousand), decode throughput 30.3 -> 33.8 without speculation and 50.9 with it.
 
 ⚠️ The output of int4-KV now does NOT match int8 verbatim: in this session int4
 had three changes that affect the numbers (multiplication by the Hadamard matrix instead of
 the "butterfly", discrepancy 6.7e-04; the fix of the `query_mask_0` mask; one stage
-of the pipeline). int8 — the default format — is deterministic and matches between runs.
+of the pipeline). int8 - the default format - is deterministic and matches between runs.
 
 ## Errors found by the reviewers IN the fixes themselves
 
 The pattern is worth recording separately from the numbers. During the review session they found four
 errors, and all four were in the FIXES of previous errors:
 
-1. module-level functions inserted before a method broke the class — `ast.parse`
+1. module-level functions inserted before a method broke the class - `ast.parse`
    lets this through, the server crashed with `AttributeError`;
 2. the budget of the segment buffers was counted by the new expression, while the `torch.empty`
-   calls themselves kept the old one — the code diverged from itself six-fold (435 MiB instead of
+   calls themselves kept the old one - the code diverged from itself six-fold (435 MiB instead of
    75);
 3. the check of the all-reduce abort flag stood on the host, that is, where under
    CUDA-graph replay it does not execute at all;
 4. the shared variable `s_aborted`, reused for the timeout flag, without
-   a barrier between the read by all threads and the write by thread 0 — a path to
+   a barrier between the read by all threads and the write by thread 0 - a path to
    divergence at `__syncthreads()`, that is, to an endless hang of the kernel.
 
 None of them is a logic error. All four are divergences between what the code does, and
@@ -2139,7 +2139,7 @@ the output is correct.
 What works as an antidote:
 * check the set of class methods against `git HEAD` after each edit of the sources;
 * print the actual sizes and choices in the startup log (this is how No. 2 was caught);
-* do not treat an end-to-end test as proof of correctness — it shows only that on
+* do not treat an end-to-end test as proof of correctness - it shows only that on
   this input nothing crashed (the int4 mask error gave correct text,
   because the collision is nondeterministic).
 
@@ -2148,27 +2148,27 @@ What works as an antidote:
 The question was simple: can the full model window be set on int4+MTP.
 No. A sweep from the top down (`~/vllm-bench/int4mtp.sh`):
 
-* **CTX=262144 — does not come up.** `_check_enough_kv_cache_memory`: needs
-  2.5 GiB for KV, 2.23 GiB available. vLLM itself names the limit — **228512**
+* **CTX=262144 - does not come up.** `_check_enough_kv_cache_memory`: needs
+  2.5 GiB for KV, 2.23 GiB available. vLLM itself names the limit - **228512**
   tokens. The draft head is one more `full_attention` layer with its own
   cache, and it is exactly that which eats the difference: without speculation the same window fits
   with a margin (cache for 425 631 tokens).
-* **CTX=196608 — works**, cache 219 890 tokens. This is the largest value checked by
+* **CTX=196608 - works**, cache 219 890 tokens. This is the largest value checked by
   launch; the range 196608…228512 was not tried.
 
 Speed at CTX=196608 (prompt 2.9 thousand): 52.70 ms/step, 2.22 tokens/step,
-accepted 1.24 — **42.2 tokens/s** against 47.1 at CTX=32768. That is, exactly
+accepted 1.24 - **42.2 tokens/s** against 47.1 at CTX=32768. That is, exactly
 the window extension costs ~10% in decode, even when the context is short:
 the softmax segments scale by `max_model_len`, not by the actual
 length, so on a short prompt there are deliberately too many of them.
 
-There is still no number for prefill on 103 thousand tokens — `bench.py` was cut off by the
+There is still no number for prefill on 103 thousand tokens - `bench.py` was cut off by the
 timeout for the second time. I made `BENCH_TIMEOUT` configurable precisely for this
 case and **did not pass it to the test machine**. The same error as the previous
 time, only one stage later: the tool was fixed, but not applied.
 
 One more observation that I did not explain: two consecutive launches of the same
-configuration gave different cache sizes — 219 890 and 318 194 tokens. The difference of
+configuration gave different cache sizes - 219 890 and 318 194 tokens. The difference of
 one and a half times is determined by how much memory remained free after
 the previous process, that is, `gpu_memory_utilization` is counted from
 the actually free amount, not from the full volume. The practical consequence: the limit
@@ -2176,20 +2176,20 @@ of the window here is not a fixed value, and a configuration that came up on a c
 may not come up after a previous server.
 
 Four of five attempts at 262144 failed not because of memory, but because of a timeout
-`host_all_reduce` on `determine_available_memory` — the neighbouring rank was dying
+`host_all_reduce` on `determine_available_memory` - the neighbouring rank was dying
 first, from the same memory shortage. The watchdog worked correctly: it
-did not let inconsistent data be returned. But the diagnostics are misleading —
+did not let inconsistent data be returned. But the diagnostics are misleading -
 the real cause is visible only in the first log.
 
 *(Section removed: the author's local client setup, not related to the engine.)*
 
-## 23.08 — re-quantization of the weights: why and at what cost
+## 23.08 - re-quantization of the weights: why and at what cost
 
 ### The diagnosis with which it all started
 
 In Ukrainian the model was breaking: 4 runs out of 12 gave word fragments ("MiMisto"),
-in English — none. The engine was exonerated by four end-to-end A/B tests (KV quantization,
-the W4A16 kernel itself, host all-reduce, CUDA graphs — all byte for byte), the `lm_head` kernels turned out as accurate as hipBLASLt (mean relative error
+in English - none. The engine was exonerated by four end-to-end A/B tests (KV quantization,
+the W4A16 kernel itself, host all-reduce, CUDA graphs - all byte for byte), the `lm_head` kernels turned out as accurate as hipBLASLt (mean relative error
 1.8·10⁻⁴ everywhere). On the same hardware, the same prompts and the same
 sampling, GGUF UD-Q5_K_XL gave **0 of 12**. Hence, the weights themselves are to blame, not the engine.
 
@@ -2206,19 +2206,19 @@ final one.
 | `self_attn.o_proj` | 4 bits | **fp16** | in the measured composition of Unsloth UD-Q5_K_XL, which gives no artifacts, `attn_output` is kept at Q6_K |
 | calibration | English-language | **45% Ukrainian / 30% English / 25% code** | the AWQ scales are computed exactly from the activations on the calibration text |
 
-Unchanged, and why: `num_bits=4` — the gfx1030 kernels accept no other types (in
+Unchanged, and why: `num_bits=4` - the gfx1030 kernels accept no other types (in
 the dispatcher only `uint4b8`/`uint4`), so five or eight bits are impossible here;
-`actorder=None` — the kernel explicitly refuses `g_idx`
+`actorder=None` - the kernel explicitly refuses `g_idx`
 (`rdna_hybrid_w4a16.py:680`, `triton_w4a16.py:333`).
 
 ### Four breakages, each one cost a run
 
 **`accelerate` pulls in CUDA-torch.** In a fresh venv `pip install accelerate`
-installed `torch 2.13.0+cu130` — 5.1 GiB wasted, and it does not
+installed `torch 2.13.0+cu130` - 5.1 GiB wasted, and it does not
 see a single card here. The right way: install everything EXCEPT torch, and attach the ROCm torch from
 `~/vllm-env` via a `.pth` file. A separate venv is mandatory: llmcompressor 0.13.0
 pins `compressed-tensors==0.18.0` and `transformers<=5.14.1`, while the production
-venv has 0.17.0 and 5.15.0 — installing "in place" would break the server.
+venv has 0.17.0 and 5.15.0 - installing "in place" would break the server.
 
 **Calibration in fp16 does not work.** The ordinary forward pass in fp16 is clean (without
 NaN, `|max|`=33), but the AWQ grid search at layer 25 of 28 gives
@@ -2226,12 +2226,12 @@ NaN, `|max|`=33), but the AWQ grid search at layer 25 of 28 gives
 and the product overflows past 65504. In bf16 everything passes. The calibration type does not affect
 the output format.
 
-**AWQ breaks on GatedDeltaNet — and this is not about memory.** The first OOM hid
+**AWQ breaks on GatedDeltaNet - and this is not about memory.** The first OOM hid
 another breakage: `Qwen3_5GatedDeltaNet.forward() missing 1 required positional
 argument: hidden_states`. Mechanism: AWQ re-runs the parent module
 of the balanced layers, substituting the SAVED NAMED arguments, and
 `Qwen3_5DecoderLayer` calls `linear_attn` with `hidden_states` **positionally**.
-Positional arguments are not saved — the call arrives empty.
+Positional arguments are not saved - the call arrives empty.
 `sequential_targets=["Qwen3_5DecoderLayer"]` does not save it.
 
 It is fixed not by a workaround but in substance: **all** projections of `linear_attn` are already
@@ -2240,17 +2240,17 @@ is pointless. Exactly this pair was removed from the scheme; the rest repeats
 `build_hybrid_attention_mappings` verbatim.
 
 **Memory: 2×16 GiB here does NOT add up.** llmcompressor uses one
-card. Measured: 16 samples × 512 tokens — peak 7.8 GiB; 128 × 2048 — 16 343
-MiB of 16 368, that is, exactly at the ceiling. The working point — 128 × 512 (standard for
+card. Measured: 16 samples × 512 tokens - peak 7.8 GiB; 128 × 2048 - 16 343
+MiB of 16 368, that is, exactly at the ceiling. The working point - 128 × 512 (standard for
 AWQ). It is better not to occupy the card with the monitor: `HIP_VISIBLE_DEVICES=1`.
 
 ⚠️ `PYTORCH_HIP_ALLOC_CONF=expandable_segments:True`, which the OOM message itself recommends,
-is **forbidden** in this project — it breaks the allocator,
+is **forbidden** in this project - it breaks the allocator,
 it crashes even `torch.zeros(1)`.
 
 ### Cost of smoothing
 
-The AWQ grid search — 20 points × N samples × a forward pass of the layer. Measured:
+The AWQ grid search - 20 points × N samples × a forward pass of the layer. Measured:
 ~8 min per block at 128×1024, that is ~10 hours for 65 blocks. The cost
 is proportional to the TOTAL number of calibration tokens, so 128×512 is twice
 cheaper. Additionally expensive because of bf16: RDNA2 has no `v_dot2_bf16_bf16`.
@@ -2263,7 +2263,7 @@ and correct file sizes do not catch this. The check is `quant/verify_base.py`:
 takes sha256 from the metadata of `huggingface_hub` (for LFS files the etag is the sha256).
 All 18 shards are intact.
 
-## 24.08 — re-quantization did NOT help: an honest negative result
+## 24.08 - re-quantization did NOT help: an honest negative result
 
 ### Main point: measurements of artifacts
 
@@ -2272,19 +2272,19 @@ a glued fragment ("dan"+"dan", "Mi"+"Misto"). In English this almost never happe
 
 An attempt to cure this with the new quantization (group_size=64, calibration with 45%
 Ukrainian text, `o_proj` and `in_proj_a/b` in fp16) gave the same
-result — 6 artifacts in 36 runs.
+result - 6 artifacts in 36 runs.
 
-Measurements of the artifact detector (Ukrainian, runs per case — 36):
+Measurements of the artifact detector (Ukrainian, runs per case - 36):
 
 | Weights | Engine | Sampling | Ukr | Eng |
 |---|---|---|---|---|
 | AWQ g128 (production) | vLLM | default (t=1.0, k=20, p=0.95) | 6/36 | 0/36 |
 | AWQ g64 (new) | vLLM | default (t=1.0, k=20, p=0.95) | 6/36 | 0/36 |
-| RTN g128 (without AWQ) | vLLM | default (t=1.0, k=20, p=0.95) | 13/36 | — |
-| RTN g32 symmetric | vLLM | default (t=1.0, k=20, p=0.95) | 8/36 | — |
-| AWQ g128 | vLLM | t=1.0, k=20, p=0.95, min_p=0 | 9/36 | — |
+| RTN g128 (without AWQ) | vLLM | default (t=1.0, k=20, p=0.95) | 13/36 | - |
+| RTN g32 symmetric | vLLM | default (t=1.0, k=20, p=0.95) | 8/36 | - |
+| AWQ g128 | vLLM | t=1.0, k=20, p=0.95, min_p=0 | 9/36 | - |
 | GGUF Q4_0 | llama.cpp | default (t=0.8, k=40, min_p=0.05) | 0/36 | 0/36 |
-| GGUF Q4_0 | llama.cpp | as in vLLM (t=1.0, k=20, p=0.95) | 3/36 | — |
+| GGUF Q4_0 | llama.cpp | as in vLLM (t=1.0, k=20, p=0.95) | 3/36 | - |
 | UD-Q4_K_XL | llama.cpp | default (t=0.8, k=40, min_p=0.05) | 0/36 | 0/36 |
 | UD-Q5_K_XL (reference) | llama.cpp | default (t=0.8, min_p=0.05) | 0/12 | 0/12 |
 
@@ -2292,14 +2292,14 @@ Measurements of the artifact detector (Ukrainian, runs per case — 36):
 
 The default settings of the engines differ: vLLM takes them from the model's `generation_config`
 (t=1.0, top_k=20, top_p=0.95), while llama.cpp has its own (t=0.80, top_k=40,
-min_p=0.05). Both differences in llama.cpp suppress precisely the rare tokens —
+min_p=0.05). Both differences in llama.cpp suppress precisely the rare tokens -
 that is, the word fragments we are measuring. The first comparison of engines (0/36 against 6/36)
 measured the sampling settings, not the quality of the weights.
 
 **Refuted own conclusions:**
-* The previous conclusion of this log ("artifacts — the price of the four bits themselves")
+* The previous conclusion of this log ("artifacts - the price of the four bits themselves")
   is **false**. llama.cpp at 4 bits gave 0/36 with its own sampling, and on
-  identical sampling with vLLM it gives 3/36 against 6–10/36 in vLLM.
+  identical sampling with vLLM it gives 3/36 against 6-10/36 in vLLM.
 * The statement of 24.08 that "most of the difference came from the sampling",
   was refuted by the addition of 25.08: a sweep in vLLM showed that sampling does not explain
   the gap between the engines.
@@ -2308,7 +2308,7 @@ measured the sampling settings, not the quality of the weights.
   in fact helps.
 * The hypothesis "the unpacking kernel is to blame" is refuted by a direct measurement of `w4_paths.py`.
 
-### ADDENDUM 25.08 — sampling sweep in vLLM (production AWQ g128 weights)
+### ADDENDUM 25.08 - sampling sweep in vLLM (production AWQ g128 weights)
 
 The hypothesis of 24.08 was that llama.cpp gives fewer artifacts because of the softer
 defaults (t=0.80, top_k=40, min_p=0.05). I checked this by substituting
@@ -2316,19 +2316,19 @@ the same settings into vLLM, 36 runs per point, on the same tasks:
 
 | tag | sampling | Ukr | Eng |
 |---|---|---|---|
-| production defaults | t=1.0 top_k=20 top_p=0.95 min_p=0 | 6/36 | — |
+| production defaults | t=1.0 top_k=20 top_p=0.95 min_p=0 | 6/36 | - |
 | soft-vllm | t=0.8 top_k=40 top_p=0.95 min_p=0.05 (exact llama.cpp defaults) | 10/36 | 0/36 |
 | very-soft | t=0.7 top_k=20 top_p=0.8 min_p=0.05 | 6/36 | 0/36 |
 | min_p only | t=1.0 top_k=20 top_p=0.95 min_p=0.05 | 5/36 | 0/36 |
 | temperature only | t=0.8 top_k=20 top_p=0.95 min_p=0 | 6/36 | 1/36 |
 
 **Conclusion:** sampling does NOT explain the difference between the engines. Within vLLM all five points
-lie in 5–10/36, that is, within the noise (with 36 runs and a fraction of ~0.19
+lie in 5-10/36, that is, within the noise (with 36 runs and a fraction of ~0.19
 the standard deviation is ~2.3 runs). The softest settings gave the WORST
-result (10/36) — that is, there is no direction at all.
+result (10/36) - that is, there is no direction at all.
 
 Hence, the residual gap between the engines under IDENTICAL sampling is llama.cpp Q4_0
-3/36 against vLLM AWQ 6–10/36, and it is LARGER than it appeared before, not smaller.
+3/36 against vLLM AWQ 6-10/36, and it is LARGER than it appeared before, not smaller.
 The previous wording "most of the difference came from sampling" is false and
 relied on two points instead of five.
 
@@ -2348,14 +2348,14 @@ more runs, not new hypotheses.
   zero points around 7.50, in the extreme bins 1.5% each. Test machine:
   `~/vllm-bench/w4_reference.py`.
 * **Own tests of the fork** `tests/kernels/quantization/test_rdna_hybrid_w4a16.py`
-  pass on gfx1030 — all 83.
+  pass on gfx1030 - all 83.
 
 ### Defects found
 
 1. **The kernel tests did not run on this machine.** The guard
    `@pytest.mark.skipif(not on_gfx1x(),`
    `reason="Hybrid path is gfx11/gfx12 only")`
-   lets through only gfx11/gfx12, although the kernel itself is extended to gfx10 (RDNA2) —
+   lets through only gfx11/gfx12, although the kernel itself is extended to gfx10 (RDNA2) -
    in `rdna_hybrid_w4a16.py` there is `_on_gfx10()` with a comment about this. Consequence:
    `7 passed, 76 skipped`. If the guard is replaced with
    `not (on_gfx1x() or on_gfx10())`, all 83 run and all pass.
@@ -2372,8 +2372,8 @@ more runs, not new hypotheses.
 
 ### Cost of quantization
 
-Re-quantization of AWQ — 6 hours per run (two runs: the first one with a defect
-in the `ignore` exception list). RTN without AWQ — 10 minutes.
+Re-quantization of AWQ - 6 hours per run (two runs: the first one with a defect
+in the `ignore` exception list). RTN without AWQ - 10 minutes.
 
 ### The price the new weights still take
 
@@ -2396,10 +2396,10 @@ but cost a third of the window.
 | KV | largest window | cache | prefill @22k | decode | verified in practice |
 |---|---|---|---|---|---|
 | `auto` (fp16) | 32 768 | 64 853 | 389.1 tokens/s | 31.0 | 30 992 / 171 s |
-| `int8_per_token_head` | 131 072 | 136 833 | — | 30.3 | — |
+| `int8_per_token_head` | 131 072 | 136 833 | - | 30.3 | - |
 | `int4_per_token_head` | 262 144 | 264 962 | 224.1 | 26.2 | 124 422 / 2186 s |
 
-int4 is the only one that holds the full model window. The price — decode 14% slower than
+int4 is the only one that holds the full model window. The price - decode 14% slower than
 int8, and prefill that drops on long prompts.
 
 ⚠️ **The full window is available, but not fit for work.** A request of 249 thousand
@@ -2412,16 +2412,16 @@ is closer to 130 thousand.
 ⚠️ The cut-off at the 90th minute did NOT hang the worker: after it the server responded and
 generated correctly (checked by a request), `num_requests_running` dropped to 0,
 the driver remained healthy, `dmesg` is clean. This differs from the case of 21.08,
-where the worker hung forever — there MTP speculation was enabled, here `SPEC_N=0`.
+where the worker hung forever - there MTP speculation was enabled, here `SPEC_N=0`.
 That is, the dangerous path is indeed in MTP, as was suspected.
 
 ⚠️ `auto` (fp16-KV) **three times in a row** did not come up on windows of 65536 and more with
 `host_all_reduce: timeout 20 s`, whereas int8 and int4 came up on the first
 attempt. At 32768 it came up at once. This does not look like the known randomness
-of collectives (there 50/50) — rather a shortage of memory during the initialization
+of collectives (there 50/50) - rather a shortage of memory during the initialization
 of the communicator. Not investigated.
 
-### The test machine lied more convincingly than the hardware — again
+### The test machine lied more convincingly than the hardware - again
 
 The artifact detector `~/vllm-bench/artifacts.py` tracks two things:
 1. A glued repeat: the second token continues the same word (there is no leading
@@ -2430,15 +2430,15 @@ The artifact detector `~/vllm-bench/artifacts.py` tracks two things:
 
 The first version of `artifacts.py` counted as an artifact any pair in which the second
 token starts with the first. On the reference GGUF, which by eye gives zero, it
-counted **5 of 12** — because ` to`+` token` and `ing`+` in` look the same.
+counted **5 of 12** - because ` to`+` token` and `ing`+` in` look the same.
 False triggers overshadowed the whole signal, and the first comparison
 (old 7/12 against new 6/12) meant nothing.
 
 What tells them apart is the SPACE: a real artifact is glued inside a word, so the second
 token has no leading space. Normal tokenization does not do this, because BPE
-takes the longest match — the word "pryvid" will not split into "pry"+"pryvid".
+takes the longest match - the word "pryvid" will not split into "pry"+"pryvid".
 
-After the fix the reference gave exactly **0/12**, and the old weights — **4/12**, that is,
+After the fix the reference gave exactly **0/12**, and the old weights - **4/12**, that is,
 exactly the number that was counted by hand on 22.08. These are the figures on which
 conclusions can be built.
 
@@ -2453,7 +2453,7 @@ and returned HTTP 400. Both test machines (`longreq.py`, `prefill_once.py`)
 now fit the length via `/tokenize`, and not by a coefficient.
 
 **The window ceiling is named not where I was looking.** When the window does not fit into the cache,
-vLLM does NOT yet print `GPU KV cache size` — it immediately says
+vLLM does NOT yet print `GPU KV cache size` - it immediately says
 `estimated maximum model length is N`. My selection read the first line and did not
 find anything.
 
@@ -2465,36 +2465,36 @@ of several named ceilings the smallest is taken.
 
 **`vllm-start-retry.sh` exits AT ONCE after start-up**, leaving the server
 running. The first version of the run kept it in the background and checked whether the
-process was alive — that is, success would look like a failure.
+process was alive - that is, success would look like a failure.
 
-## 25.08 — undervolt reverted: the culprit was C6, not the voltage offset
+## 25.08 - undervolt reverted: the culprit was C6, not the voltage offset
 
 The experiment started on 21.08 (`VOLT_OFFSET=0` instead of `-30`) is closed. The hypothesis
 "the undervolt fails at low DPM states, that is, exactly at idle" was
-plausible — and false. The real cause of the instability — **the C6 state
+plausible - and false. The real cause of the instability - **the C6 state
 of the processor**; the decision and the diagnosis are the user's.
 
 Done:
 
-* `/usr/local/sbin/gpu-tune.sh` — `VOLT_OFFSET=${VOLT_OFFSET:--30}`, both
+* `/usr/local/sbin/gpu-tune.sh` - `VOLT_OFFSET=${VOLT_OFFSET:--30}`, both
   cards (the loop goes over all `/sys/class/drm/card*/device/pp_od_clk_voltage`,
-  there are exactly two of them now). Backup — `gpu-tune.sh.bak-25.08`;
+  there are exactly two of them now). Backup - `gpu-tune.sh.bak-25.08`;
 * `~/vllm-gfx1030/system/gpu-tune.sh` was synchronized with the live copy. It was
   **outdated**: it kept `-30`, but with the old offset check
   (`grep -q "^${VOLT_OFFSET}mV"`) instead of the current numeric one. That is,
   the published copy diverged from the working one, and it was exactly that one that was easy to take as
-  the source of truth. The unit runs `/usr/local/sbin/gpu-tune.sh` — the fix must be made
+  the source of truth. The unit runs `/usr/local/sbin/gpu-tune.sh` - the fix must be made
   there, and the second copy updated after it;
 * `systemctl restart gpu-tune` was NOT run deliberately: it is the same forbidden
   operation that brought the system down on 19.08 at 21:34. The cards still show `0mV`;
   `-30` will take effect at the next regular boot, and the same
   reboot verifies it.
 
-A sign that the C6 hypothesis is false: if the hangs at idle return —
+A sign that the C6 hypothesis is false: if the hangs at idle return -
 set `0` back and keep looking. In `/proc/cmdline` there are no C-state limits
 at present (`processor.max_cstate` / `idle=` are not set).
 
-## 25.08 — the fixed detector: the language control is finally real
+## 25.08 - the fixed detector: the language control is finally real
 
 The first measurement with the new detector (`baseline-fp16`, production sampling, 36 runs,
 400 tokens):
@@ -2506,20 +2506,20 @@ The first measurement with the new detector (`baseline-fp16`, production samplin
 
 Two conclusions, both important.
 
-**1. The language control is now real — and the difference between languages turned out to be absolute.**
+**1. The language control is now real - and the difference between languages turned out to be absolute.**
 Previously, "0/36 in English" meant nothing: the rule with a leading space
 filtered out all English junctions, because BPE puts a space before almost every
 English word. Now the denominator is visible: **8065 English junctions and not a single
 trigger** against 38 in 5565 Ukrainian ones. A zero with such a denominator is no longer
-noise — it is not "rarer in English", but "does not happen in English".
+noise - it is not "rarer in English", but "does not happen in English".
 
 **2. The old detector underestimated Ukrainian by about 2.5 times.** On the same
-sampling it gave 6/36, the new one — 15/36. Hence **all the numbers of the form
-"6/36 against 0/36", which went into the log and the README of 24-25.08, are invalid** — and
+sampling it gave 6/36, the new one - 15/36. Hence **all the numbers of the form
+"6/36 against 0/36", which went into the log and the README of 24-25.08, are invalid** - and
 they cannot be recalculated from the saved JSON, because there are no raw tokens there
 (saved since 25.08 in the field `tokens`). The measurements will have to be taken anew.
 
-**Check of the tool.** All 38 triggers were reviewed in context —
+**Check of the tool.** All 38 triggers were reviewed in context -
 there are no false ones. Samples: "Bez bez keshu", "na kozhnomu kro kroci", "tablytsia vah
 nei neironnoii", "Na druhomu druhomu druhomu", "4 raz raz razy",
 "identyfikuiusia", "Mak Mak". The risk I feared: the rule "across a space"
@@ -2528,13 +2528,13 @@ but in the live data not a single such case occurred, because the rule requires
 an EXACT equality, not an inclusion.
 
 A side observation: in these runs the text breaks deeper than a simple
-gluing — "modelu", "tablytstsia", "khochushushushukaty", "vper-zhovtomumu". That is,
+gluing - "modelu", "tablytstsia", "khochushushushukaty", "vper-zhovtomumu". That is,
 the detector catches only the top, and the true share of distortions in Ukrainian is higher
 than 68 per 10 thousand.
 
-## 25.08, night — the siege of Ukrainian: what was killed and what remains
+## 25.08, night - the siege of Ukrainian: what was killed and what remains
 
-State as of 02:35. Working fact file for subagents —
+State as of 02:35. Working fact file for subagents -
 `~/vllm-logs/facts-25-08.md`; it is self-contained.
 
 ### Two numbers that everything now rests on
@@ -2547,7 +2547,7 @@ With the repaired detector, production sampling, 36 runs of 400 tokens each:
 | English | 0 | 8065 | 0.0 |
 
 **The language gap is not an artifact of the detector.** The suspicion was reasonable: for junctions
-inside a word the rule is softer (substring match), for junctions across a space — stricter
+inside a word the rule is softer (substring match), for junctions across a space - stricter
 (exact equality), while Ukrainian has a threefold larger share
 of within-word junctions (31% vs 9%). But under the SAME strict rule
 the gap remains: Ukrainian 26 of 3840, English **0 of 7371**,
@@ -2564,23 +2564,23 @@ whereas at equal frequencies about 50 would be expected.
 
 ### Refuted overnight
 
-* **Sampling** — five settings with no consistent direction; the mildest one gave the worst.
-* **Weight quality** — requantization with Ukrainian calibration does not cure it.
-* **fp16 in the output head** — `head_dtype=float32` gives 15/36 against 15/36. ⚠️ But
+* **Sampling** - five settings with no consistent direction; the mildest one gave the worst.
+* **Weight quality** - requantization with Ukrainian calibration does not cure it.
+* **fp16 in the output head** - `head_dtype=float32` gives 15/36 against 15/36. ⚠️ But
   "refuted" is too strong a word here: the statistical power of the measurement on 36 runs is only
   ~21%, that is, this run would miss an effect of up to a quarter. Honestly: it does NOT CURE.
-* **Different CU counts (60 and 72)** — with one token, `YTILE` is the constant 2,
+* **Different CU counts (60 and 72)** - with one token, `YTILE` is the constant 2,
   not `sYT`; both cards take the same kernel, and the result is bit-identical
-  by construction. ⚠️ My test script `wvsplitk-test.py` did not prove this — it compared
+  by construction. ⚠️ My test script `wvsplitk-test.py` did not prove this - it compared
   things that were identical anyway; its header contained a wrong reading of C++ and has been corrected.
-* **Corruption of logits in gathering** — a run with the fp32 head bypasses
+* **Corruption of logits in gathering** - a run with the fp32 head bypasses
   `host_all_reduce` (which requires fp16) and gives the same 15/36.
-* **GatedDeltaNet state** — in the model config `mamba_ssm_dtype: float32`, the state
+* **GatedDeltaNet state** - in the model config `mamba_ssm_dtype: float32`, the state
   is already in fp32, as is the accumulation in the kernel; the error levels off at a plateau of 1.6e-4.
-* **Prefix cache** — cold runs show more artifacts, not fewer.
-* **Unmasked vocabulary padding rows** — they are zeroed, the logit is exactly 0,
+* **Prefix cache** - cold runs show more artifacts, not fewer.
+* **Unmasked vocabulary padding rows** - they are zeroed, the logit is exactly 0,
   and they never make it into top_k=20.
-* **Asynchronous scheduling** — already disabled.
+* **Asynchronous scheduling** - already disabled.
 
 ### What is left on the table
 
@@ -2589,27 +2589,27 @@ whereas at equal frequencies about 50 would be expected.
    the halves are summed by a homemade kernel through host memory registered
    with the plain `hipHostRegisterMapped`. The kernel's author left a comment that the lines
    of the cache from the epoch before last "remain usable". If the neighbour's contribution
-   is sometimes lost, rank 0 gets a ZERO embedding of the token it has just emitted —
+   is sometimes lost, rank 0 gets a ZERO embedding of the token it has just emitted -
    the model does not see what it has written and writes the word again. For English text
    the rank 1 slot is always zero, so the stale read gives the same zeros and
    does no harm. This explains both the symptom and the language split.
    Experiment: `VLLM_ROCM_HOST_ALL_REDUCE=0`.
-2. **Quantized KV** (`int8_per_token_head`) — the only thing that grows together with
+2. **Quantized KV** (`int8_per_token_head`) - the only thing that grows together with
    the context. Experiment: `KV=auto`.
-3. **Graph capture** — on this machine graphs have already corrupted the output once.
+3. **Graph capture** - on this machine graphs have already corrupted the output once.
    Experiment: `EAGER=1`.
-4. **This may be a property of the model, not a defect of vLLM** — the honest
+4. **This may be a property of the model, not a defect of vLLM** - the honest
    comparison with llama.cpp using the repaired detector will settle it.
 
 ### Real defects of the fork found incidentally (they do not explain the symptom)
 
-* `base_device_communicator.py:344,368` — in `reduce_scatter` twice
+* `base_device_communicator.py:344,368` - in `reduce_scatter` twice
   `movedim(0, dim)` instead of `movedim(dim, 0)` on input. For 2D it coincides
   by chance; for 3D+ it breaks.
-* `skinny_gemms.cu:639` — in `wvSplitK_hf_` there is no early-exit guard
+* `skinny_gemms.cu:639` - in `wvSplitK_hf_` there is no early-exit guard
   `if (threadIdx.y >= _WvPrGrp) return;`, which is present in both neighbouring kernels and in the
   int4 version. With `_WvPrGrp < 16` two blocks write the same column.
-* `skinny_gemms.cu:1185` — `mindiv` always runs 13 iterations and, when
+* `skinny_gemms.cu:1185` - `mindiv` always runs 13 iterations and, when
   `div2 <= 12`, it divides by zero. The int4 version has already fixed this; this one has not.
 
 ### Tooling
@@ -2617,12 +2617,12 @@ whereas at equal frequencies about 50 would be expected.
 `artifacts.py` now has a BUILT-IN self-check: it compares the token concatenation with
 the text the server returned and reports loudly if they diverge. This closes
 the hypothesis "the artifact lives only in the token list via `_correct_decoded_token`,
-while the text is clean" — permanently and in every measurement, not as a one-off manual check.
+while the text is clean" - permanently and in every measurement, not as a one-off manual check.
 Checked on a mock server in both modes.
-Parallel requests were also added (`PARALLEL`, default 1) — the order of results
+Parallel requests were also added (`PARALLEL`, default 1) - the order of results
 remains deterministic by run number.
 
-### 25.08, 02:35 — the decisive comparison of serving engines
+### 25.08, 02:35 - the decisive comparison of serving engines
 
 The same detector, the same sampling, 36 runs, the same model:
 
@@ -2636,11 +2636,11 @@ runs here on a COARSER quantization, so quantization cannot be blamed.
 Moreover, it splits the model across the GPUs layer by layer, not tensor-wise, so its vocabulary
 is not split between the devices at all.
 
-### 25.08, morning — the measure of "collapse" and a false cure
+### 25.08, morning - the measure of "collapse" and a false cure
 
 The glitch detector measured one facet of the breakdown. The new measure (`~/vllm-bench/collapse.py`)
 looks at the share of single-letter Cyrillic tokens: when the model loses the thread,
-it spits out tiny fragments. The medians of the engines are equal; the tail distinguishes them —
+it spits out tiny fragments. The medians of the engines are equal; the tail distinguishes them -
 llama.cpp never exceeded 29% in 36 runs, while vLLM gives 40-75%.
 
 | experiment | collapses out of usable |
@@ -2655,7 +2655,7 @@ it collapses just as often. It removes exact repetitions from degenerate text.
 This is the sixth measurement trap this week, and the first one where a false conclusion would have been
 published as a success.
 
-### 25.08, 07:20 — the `pgrep -f` trap fired again, this time on me
+### 25.08, 07:20 - the `pgrep -f` trap fired again, this time on me
 
 The rule "`pgrep -f` matches its own command line" is recorded in this
 log earlier, but I broke it twice in a row in MY OWN service commands:
@@ -2664,7 +2664,7 @@ waiting for the result. Both commands contain the searched string in their own
 command line, so the first looped forever (the kernel queue did not start
 at all), and the second would never have fired.
 
-Worse: the check "is the queue running" with the same `pgrep -f` returned a FALSE "running" —
+Worse: the check "is the queue running" with the same `pgrep -f` returned a FALSE "running" -
 that is, the trap not only breaks the waiting but also masks the breakage, confirming
 the wrong state. This became noticeable only when the kernel queue's log
 turned out empty while the queue was supposedly running.
@@ -2672,7 +2672,7 @@ turned out empty while the queue was supposedly running.
 Correct: wait for a marker file (a result line appearing in
 `cases.tsv`) and for the port state (`ss -ltn | grep :8100`), not for the process name.
 
-### 25.08, 07:35 — vocabulary replication moves the damage from Ukrainian to English
+### 25.08, 07:35 - vocabulary replication moves the damage from Ukrainian to English
 
 `VLLM_ROCM_REPLICATE_VOCAB=1` (a switch added that day: the full vocabulary on
 each rank instead of halves) with a paired control on the same parameters:
@@ -2683,7 +2683,7 @@ each rank instead of halves) with a paired control on the same parameters:
 | vocabulary not split | **11.5** | **35.2** |
 
 English, flawless in all other configurations, started stuttering in exactly the same way
-("the the", "it it"). The total damage persisted — it MOVED.
+("the the", "it it"). The total damage persisted - it MOVED.
 In Ukrainian the difference is visible to the eye: instead of "Pershi rozyi roz, koly lia zlam
 kryodu… Pereproshuiu…" (a transliteration of garbled Ukrainian; "Pereproshuiu" means "I apologize"), the model writes "The city woke up not with the first dawn, but with
 that instant of cracking, when the ice on the big water cracked for the first time that winter."
@@ -2692,7 +2692,7 @@ that instant of cracking, when the ice on the big water cracked for the first ti
 by glitches, Ukrainian fell sixfold; by non-canonicity the improvement
 is insignificant (z=+1.66), whereas the deterioration of English is significant (z=-4.89).
 
-### 25.08, 09:34 — a verified fix: the issue is in sampling, not in the forward pass
+### 25.08, 09:34 - a verified fix: the issue is in sampling, not in the forward pass
 
 | experiment | glitches | non-canonicity | above 5% |
 |---|---|---|---|
@@ -2705,17 +2705,17 @@ top-1 is correct; all the harm comes from the choice from the distribution, wher
 word carry a mass of about 1% at every position.
 
 ⚠️ The model's `generation_config.json` sets exactly the destructive set
-(t=1.0, top_k=20, top_p=0.95), and the production script does not override it — that is,
+(t=1.0, top_k=20, top_p=0.95), and the production script does not override it - that is,
 the server hands out corrupted Ukrainian to every client that does not set sampling itself.
 
-## 25.08 — summary of the day: what was fixed, what was refuted, what is left
+## 25.08 - summary of the day: what was fixed, what was refuted, what is left
 
 ### Fixed and verified
 
 **1. Temperature ceiling (`vllm/sampling_params.py` + `envs.py`).**
 `generation_config.json` of the model sets t=1.0 top_k=20 top_p=0.95, and at these
 values Ukrainian falls apart. Greedy, the same model on the same
-server writes flawlessly — so the forward pass and top-1 are correct, and the harm comes from
+server writes flawlessly - so the forward pass and top-1 are correct, and the harm comes from
 the choice from the distribution.
 
 | | what the client asked for | glitches | non-canonicity |
@@ -2734,7 +2734,7 @@ the ceiling would quietly corrupt the measurements.
 
 **2. Division by zero in `mindiv` (`csrc/rocm/skinny_gemms.cu`).** The loop was
 hard-coded to 13 iterations, while the counter decreases each time and at iteration `i == div2`
-becomes zero: integer division by zero — SIGFPE, an instant death of the process.
+becomes zero: integer division by zero - SIGFPE, an instant death of the process.
 The int4 version had already fixed this; the fp16 one was forgotten. Equivalence was proven
 by exhaustive check: for all existing calls (`div2 = 16`) the result does not change.
 It requires a rebuild.
@@ -2745,11 +2745,11 @@ The GGUF header of the Q4_0 file, on which llama.cpp gives 1/36, was read and ma
 our AWQ for each type of layer. Everything matches except one: **`ssm_out`,
 that is `linear_attn.out_proj`, is held at Q5_K, not at Q4_0.** These
 layers, 48 of 64; this is the output of recurrent linear attention, and each one writes straight into
-the residual stream — that is, the error carries over between steps, which matches
+the residual stream - that is, the error carries over between steps, which matches
 the growth of the damage with length.
 
 Requantization was launched with an exception for this layer (the exception matched 48
-layers — verified). Cost: +2.1 GiB to the model, because the gfx1030 kernels do not accept five-bit
+layers - verified). Cost: +2.1 GiB to the model, because the gfx1030 kernels do not accept five-bit
 weights, and the only way is to keep the layer in fp16.
 
 ⚠️ The measurement of quantization error did NOT confirm the hypothesis: `out_proj` has the smallest
@@ -2765,7 +2765,7 @@ is fair (chi-square 0.0 and 23.7/12); the masking of the embedding is correct; p
 decode agree (6 of 6); the W4A16 kernels have no effect (two kernels give distributions
 that coincide to within 0.2%); the attention kernels are clean; the KV cache, CUDA graphs, collectives,
 the GDN state, the GDN convolution, M-RoPE, the prefix cache, the chat template, asynchronous
-scheduling, vocabulary padding — none of them has an effect; the weights of other recipes
+scheduling, vocabulary padding - none of them has an effect; the weights of other recipes
 (AWQ-g64, RTN-g128) do not cure it; the avalanche on corrupted context is the same in
 both engines (245.7 against 218.7).
 
@@ -2775,18 +2775,18 @@ diverge, because each one samples on its own, and the output comes from rank 0).
 
 ### Instruments built during the day
 
-* `noncanonical.py` — divergence of the emitted token sequence from canonical BPE.
+* `noncanonical.py` - divergence of the emitted token sequence from canonical BPE.
   No vocabulary, no GPU, works on saved measurements. llama.cpp 0.0 against
   vLLM 2.9 medians;
-* `greedy.py` — greedy generation as PROOF: two equivalent configurations
+* `greedy.py` - greedy generation as PROOF: two equivalent configurations
   must match bit for bit. It also checks determinism;
-* `draw.py` — whether the engine samples with the probabilities it reports;
-* `prefill-decode.py` — whether the block and the step-by-step paths compute the same;
-* `tail-stepwise.py` — the distribution on any engine, including on its own
+* `draw.py` - whether the engine samples with the probabilities it reports;
+* `prefill-decode.py` - whether the block and the step-by-step paths compute the same;
+* `tail-stepwise.py` - the distribution on any engine, including on its own
   (corrupted) text;
-* `sampling-sweep.py` — all sampling settings offline in seconds.
+* `sampling-sweep.py` - all sampling settings offline in seconds.
 
-### 25.08, 19:40 — the mechanism found: the culprit is token rarity, not the language
+### 25.08, 19:40 - the mechanism found: the culprit is token rarity, not the language
 
 Until now "Ukrainian breaks, English does not" looked like a property of the language.
 It is not so. Having analysed the saved runs (`~/vllm-logs/artifacts-*.json`,
@@ -2795,13 +2795,13 @@ of the token**. IDs in BPE are ordered by frequency: the higher the ID, the rare
 
 | quartile by ID (Ukrainian) | tokens | glitched | frequency |
 |---|---|---|---|
-| 0 – 21797 | 3555 | 1 | **0.03%** |
-| 21797 – 148445 | 3553 | 32 | 0.90% |
-| 148445 – 159051 | 3559 | 103 | **2.89%** |
-| 159051 – 248320 | 3566 | 78 | 2.19% |
+| 0 - 21797 | 3555 | 1 | **0.03%** |
+| 21797 - 148445 | 3553 | 32 | 0.90% |
+| 148445 - 159051 | 3559 | 103 | **2.89%** |
+| 159051 - 248320 | 3566 | 78 | 2.19% |
 
 English for comparison: 2 glitches in 37 427 tokens (0.01%), and **its three
-quartiles lie entirely below ID 8878** — that is, English is clean not
+quartiles lie entirely below ID 8878** - that is, English is clean not
 because it is English, but because it consists of frequent tokens.
 
 The difference between the extreme quartiles of Ukrainian is **almost a hundredfold**, and it
@@ -2811,14 +2811,14 @@ the rare tail, and Ukrainian consists of rare subwords.
 This explains everything known before and requires no new assumption:
 greedy generation is clean (the tail is never chosen), the temperature ceiling
 cures it (the tail is compressed), `min_p` helps (the tail
-is cut off), English is clean (there is no tail), GGUF is clean (more bits —
+is cut off), English is clean (there is no tail), GGUF is clean (more bits -
 less noise in the tail).
 
 **The hypothesis about the TP shard boundary is KILLED by this.** At first a striking
 number came out: glitched tokens sit 95% in the upper half of the vocabulary
 (ID >= 124160, that is, the rank 1 shard), whereas Cyrillic overall sits at 53.7%.
 But a breakdown into 16 bins showed that **right at the boundary 124160 there is no Cyrillic
-at all** (two neighbouring bins, 108640–139680, are empty), and the enrichment
+at all** (two neighbouring bins, 108640-139680, are empty), and the enrichment
 grows smoothly across the whole range without any step. So the 95% is
 a consequence of rare Cyrillic living above 139680, not of its living
 on rank 1. The instrument would have misled had I not checked the shape of the distribution.
@@ -2828,7 +2828,7 @@ generated tokens, and the model "thinks" in English, so the control turned out
 swamped by low IDs, and the enrichment came out fabricated (0.164 against 0.950).
 The correct control is only the Cyrillic tokens of the same texts.
 
-### 25.08, 19:15 — the GGUF reference was read incorrectly: it is not 4-bit
+### 25.08, 19:15 - the GGUF reference was read incorrectly: it is not 4-bit
 
 The earlier parse of the GGUF header mistakenly decoded the type codes and showed
 `Q4_0` everywhere. The correct table (checked TWICE: by the GGML codes and by
@@ -2842,19 +2842,19 @@ the actual bytes per element, computed from the differences of tensor offsets):
 | `ffn_gate`, `ffn_up`, `attn_qkv`, `attn_gate`, `token_embd`, `ssm_alpha` | | Q5_K |
 | `ssm_beta` | 48 | Q4_K (the only 4-bit one, and a tiny one) |
 
-Bytes per element matched exactly: Q5_K 0.6875, Q6_K 0.8203, Q8_0 1.0625 —
+Bytes per element matched exactly: Q5_K 0.6875, Q6_K 0.8203, Q8_0 1.0625 -
 three independent confirmations of the decoding.
 
-So **the reference that gives clean Ukrainian is a model at 5.5–6.5 bits**, not
+So **the reference that gives clean Ukrainian is a model at 5.5-6.5 bits**, not
 at 4. The comparison "vLLM against llama.cpp" was all along a comparison of 4 bits
 against 6, not engine against engine. A side effect: reproducing the reference with weights
-on this machine is IMPOSSIBLE — 27B at 8 bits is 27 GB against 32 GB of total
+on this machine is IMPOSSIBLE - 27B at 8 bits is 27 GB against 32 GB of total
 VRAM, and nothing is left for the KV cache.
 
 This also weakens the hypothesis "block 32 against our group of 128": the group
 barely matters (`vahy-awq-g64` gave 6/16 against 15/36 for the baseline at group 128).
 
-### 25.08, 19:30 — my own ceiling fixed: `top_p` was not always cut
+### 25.08, 19:30 - my own ceiling fixed: `top_p` was not always cut
 
 A review found a real defect in the fix already applied. The code was:
 
@@ -2868,7 +2868,7 @@ if _stelia > 0 and self.temperature > _stelia:
 The `top_p` cut sat INSIDE the condition on temperature. A client that itself
 asked for `temperature=0.3` together with `top_p=0.95` passed the ceiling entirely:
 the temperature was already below the ceiling, the outer condition was false, and `top_p` stayed at 0.95.
-But clean text was measured precisely in pair with 0.9 — the tail of rare fragments is cut
+But clean text was measured precisely in pair with 0.9 - the tail of rare fragments is cut
 chiefly by `top_p`, and this is consistent with the harm sitting in rare
 tokens. Now the `top_p` cut is a separate condition under `if _stelia > 0`.
 
@@ -2876,11 +2876,11 @@ Checked on four cases: t=1.0/0.95 -> 0.3/0.9; **t=0.3/0.95 ->
 0.3/0.9** (previously 0.95 remained); t=0.2/0.8 unchanged; t=0 unchanged; t=5.0
 still gives `VLLMValidationError`.
 
-### 25.08, 19:30 — the next suspicion: asynchronous scheduling
+### 25.08, 19:30 - the next suspicion: asynchronous scheduling
 
 With asynchronous scheduling the chosen token is NOT returned through
 the scheduler, but stays on the GPU (`gpu_model_runner.py:3890`,
-`prev_sampled_token_ids`) — that is, each rank feeds the next step with ITS OWN
+`prev_sampled_token_ids`) - that is, each rank feeds the next step with ITS OWN
 token. In this version asynchronous scheduling is **enabled by default**
 (`config/vllm.py:1168`), so all previous measurements went exactly by this path.
 It is also the only known place where `t=0` and `t>0` take different paths:
@@ -2897,10 +2897,10 @@ The composition of the pairs also speaks against "an engine twin": exactly ident
 78% of 109, the rest differ by a space or case (`' Bez'+' bez'`,
 `' ele'+'ele'`). Engine-driven duplication would give 100% identical ones.
 
-The measurement `synkhro-plan` (`--no-async-scheduling`, 36 runs) will decide it — it stands
+The measurement `synkhro-plan` (`--no-async-scheduling`, 36 runs) will decide it - it stands
 first in the night queue `~/vllm-bench/queue-night.sh`.
 
-### 26.08, 00:45 — a more precise lever than the ceiling: the `min_p` floor
+### 26.08, 00:45 - a more precise lever than the ceiling: the `min_p` floor
 
 The mechanism (the harm sits in the rare tail) directly says WHICH lever
 is right. The temperature ceiling chokes the whole distribution; `min_p` cuts the tail
@@ -2918,13 +2918,13 @@ is right. The temperature ceiling chokes the whole distribution; `min_p` cuts th
 `min_p=0.05` at the FULL temperature 1.0 gives almost the same as the ceiling 0.3,
 but does not flatten the model.
 
-⚠️ **THIS CONCLUSION WAS WITHDRAWN on 26.08 at 01:50 — see the section below.** The whole
+⚠️ **THIS CONCLUSION WAS WITHDRAWN on 26.08 at 01:50 - see the section below.** The whole
 table above was taken ONLY with the glitch counter, and it proved unsuitable
 for such conclusions.
 
 ⚠️ The curve has a BOTTOM, not a monotonic decline: `min_p=0.2` gave 6/16 (0.50 pairs per
 run) against 0.28 at `min_p=0.05`. I had explained it by the hard cut
-driving the model into repeating frequent words — **the measurement did not confirm this**:
+driving the model into repeating frequent words - **the measurement did not confirm this**:
 the median ID of glitched tokens barely shifted (150347 against 153167 and 153202
 in the baseline), that is, the harm remained in the same rare tail. Why 0.2
 is worse than 0.05 is an open question. Therefore a sweep of
@@ -2934,21 +2934,21 @@ relax".
 Implemented as `VLLM_ROCM_MIN_P_FLOOR` (`envs.py` + `sampling_params.py`,
 AFTER `_verify_args()`, as a separate block from the ceiling). In `run-int4-mtp.sh`
 the variable is there, but for now it is **disabled** (`MINPFLOOR`, default 0): enable it by
-the result of the sweep, and at the same time loosen the ceiling — keeping both levers
+the result of the sweep, and at the same time loosen the ceiling - keeping both levers
 at once means cutting diversity twice over.
 
 Checked: a client with min_p=0 gets 0.05; a client that itself asked for 0.10
 keeps 0.10; greedy sampling is not touched; t=5.0 still gives
 `VLLMValidationError`.
 
-### 26.08, 01:00 — anti-stuttering: a rule in the sampler instead of changing the weights
+### 26.08, 01:00 - anti-stuttering: a rule in the sampler instead of changing the weights
 
 Since more bits do not fit on this machine, and the harm shows up in a very
 specific move, let us try to forbid EXACTLY THIS MOVE. Rule: after token X
 forbid token Y with the same normal form (without a leading space,
 regardless of case). Implemented as a standard vLLM logits processor
 (`vllm/v1/sample/logits_processor/anti_stutter.py`), that is, without edits to the hot
-path — it is enabled by an argument:
+path - it is enabled by an argument:
 
 ```
 --logits-processors vllm.v1.sample.logits_processor.anti_stutter:AntiStutter
@@ -2964,9 +2964,9 @@ Grouping: 189 412 groups, 242 156 tokens out of 248 320 (98%), the largest group
 11 tokens (`uint` / ` uint` / `UINT` / `UInt`…). Building takes 1.9 s at startup.
 
 ⚠️ **Two of my own errors, found on the spot.**
-1. At first I took `convert_ids_to_tokens` — but Qwen is a BYTE-LEVEL BPE, and that one
+1. At first I took `convert_ids_to_tokens` - but Qwen is a BYTE-LEVEL BPE, and that one
    returns `'ðºñģð¾'` instead of `' kro'`. On such a string `.lower()` does nothing, and
-   the pair `' Bez'+' bez'` stopped matching — that is, the tool would not
+   the pair `' Bez'+' bez'` stopped matching - that is, the tool would not
    catch exactly what it was written for. Replaced with `batch_decode`.
 2. The import path `vllm.transformers_utils.tokenizer` does not exist in this version;
    the correct one is `vllm.tokenizers.registry`.
@@ -2974,12 +2974,12 @@ Grouping: 189 412 groups, 242 156 tokens out of 248 320 (98%), the largest group
 ⚠️ **And the main caveat, which must be kept in view.** The glitch counter
 is worth nothing here: the rule cuts out exactly the pairs it counts,
 so it will drop almost to zero EVEN IF the text has not improved. The model simply
-takes the second most probable token, and that one may be just as corrupted — the
+takes the second most probable token, and that one may be just as corrupted - the
 log has "Pryob" instead of "Pryklad: shchob" ("for example, so that"), and the rule does not touch that. This
 trap I had already fallen into with the repetition penalty: the metric fell 3.6-fold, while
 the share of collapses did not change at all. Evaluate ONLY with `noncanonical.py`.
 
-### 26.08, 01:20 — the review found a mine in the `min_p` floor
+### 26.08, 01:20 - the review found a mine in the `min_p` floor
 
 The reviewer (`agy`, read-only) found in the just-written floor an error
 of the kind "the server stops working", and a check in the code confirmed it.
@@ -2987,7 +2987,7 @@ of the kind "the server stops working", and a check in the code confirmed it.
 **`_validate_spec_decode` rejects any request with `min_p > 0`**, when
 speculation is enabled: "The min_p and logit_bias sampling parameters are not
 yet supported with speculative decoding" (`sampling_params.py:996`). The floor
-stood in `__post_init__`, that is, it raised `min_p` BEFORE this check — therefore
+stood in `__post_init__`, that is, it raised `min_p` BEFORE this check - therefore
 with MTP enabled the server would reject **all non-greedy requests**. Today
 the mine would not have gone off (speculation in the unit has been disabled since 21.08), but it would have gone off
 exactly on the day it is re-enabled.
@@ -2996,7 +2996,7 @@ Fixed by moving the floor from `__post_init__` into `verify()`, where
 `speculative_config` is already known: with speculation the floor is simply not
 applied. At the same time two more remarks of the same report were closed:
 
-* the floor is capped above by one (`min(_pidloha, 1.0)`) — otherwise a typo
+* the floor is capped above by one (`min(_pidloha, 1.0)`) - otherwise a typo
   `MINPFLOOR=5` would give a distribution made entirely of `-inf`;
 * the temperature ceiling itself is bounded below by `_MAX_TEMP` (0.01). The guard against
   nan/inf (`0 < temperature < _MAX_TEMP`) stands at the start of `__post_init__`,
@@ -3015,16 +3015,16 @@ Regression after three fixes (ceiling 0.3, floor 0.05):
 | t=0 | unchanged | unchanged |
 | t=5.0 / inf | `VLLMValidationError` | `VLLMValidationError` |
 
-The set of class methods was checked against `git HEAD` — it matches (a rule about the fact that
+The set of class methods was checked against `git HEAD` - it matches (a rule about the fact that
 `ast.parse` does not catch a truncated class).
 
 **This is already the third case in a row where the error sat precisely in the FIX, and
 not in the original code.** At first the ceiling stood before `_verify_args`, then it
 cut `top_p` not always, now the floor would kill speculation.
 
-### 26.08, 01:30 — how many bits group and NF4 actually buy
+### 26.08, 01:30 - how many bits group and NF4 actually buy
 
-Three quick experiments on CPU (one tensor at a time — while they ran two quantizations
+Three quick experiments on CPU (one tensor at a time - while they ran two quantizations
 were working and 13 GB of RAM was free). The measure is the MSE of the reconstruction of the weights
 `layers.10.linear_attn.out_proj` (5120×6144); our format is asymmetric INT4.
 
@@ -3039,14 +3039,14 @@ were working and 13 GB of RAM was free). The measure is the MSE of the reconstru
 | 8 | 128 | 9.03e-09 | 289× |
 
 **The branch "select a 4-bit recipe" is closed by this.** Reducing the group from 128 to
-32 gives 1.67× where Q6_K needs 17.6× — that is, it covers about 18%
+32 gives 1.67× where Q6_K needs 17.6× - that is, it covers about 18%
 of the gap on a logarithmic scale. This prediction was made BEFORE `vahy-g32`
 completes its measurement; if that run shows a noticeable improvement, it means
 that this model is wrong, not the run.
 
 **NF4 does not save it either.** Non-linear levels by the quantiles of a normal distribution
 give only **1.11×** against our INT4 (checked on four tensors:
-1.10–1.12×). The reason is simple: our format is ASYMMETRIC, with its own min/max per
+1.10-1.12×). The reason is simple: our format is ASYMMETRIC, with its own min/max per
 group, so it already adapts to the distribution. A large gain of NF4 happens
 against a SYMMETRIC int4, not against ours. The direction was rejected in two
 minutes instead of hours of requantization.
@@ -3057,12 +3057,12 @@ These are different questions, and confusing them has happened before: in the lo
 the hypothesis.
 
 **What follows from this for the plan.** The fix of the cause must add bits,
-but not everywhere — there is nowhere to put them for all the weights. The cost of selective lifting
+but not everywhere - there is nowhere to put them for all the weights. The cost of selective lifting
 to fp16 (from the inventory of the AWQ tensors):
 
 | class | parameters | +VRAM total | what GGUF gave |
 |---|---|---|---|
-| `self_attn.v_proj` | 84 million | **+126 MB** | **Q8_0 — the most of all** |
+| `self_attn.v_proj` | 84 million | **+126 MB** | **Q8_0 - the most of all** |
 | `self_attn.o_proj` | 503 million | +755 MB | Q6_K |
 | `linear_attn.out_proj` | 1.51 billion | +2.3 GB | Q6_K |
 | `mlp.down_proj` | 5.7 billion | +8.5 GB (does not fit) | Q6_K |
@@ -3070,11 +3070,11 @@ to fp16 (from the inventory of the AWQ tensors):
 The cheapest and best-justified candidate is **`v_proj` in fp16 for 126 MB**:
 it is precisely the one to which GGUF gave more bits than to anything else in the model.
 
-### 26.08, 01:45 — anti-stuttering: checked without a GPU
+### 26.08, 01:45 - anti-stuttering: checked without a GPU
 
 Two errors of performance and correctness were found before launch. The CSR offsets and
 the "token -> group" map were kept on the card, and they are indexed with a Python
-integer (`vykhid[-1]`) — every generation step would cause an extra synchronization
+integer (`vykhid[-1]`) - every generation step would cause an extra synchronization
 GPU->CPU, and with the slice `chleny[zsuvy[h]:zsuvy[h+1]]` the bounds must in general be
 plain numbers. Moved to the processor; only a flat list of members stayed on the card. At the same time
 a check of the vocabulary bounds was added (a service or added token
@@ -3084,22 +3084,22 @@ Checked on a mock package, without vLLM and without a GPU:
 
 | case | forbidden | expected |
 |---|---|---|
-| after `' kro'`, not greedy | `[0,1,2]` — the whole group | the whole group ✓ |
+| after `' kro'`, not greedy | `[0,1,2]` - the whole group | the whole group ✓ |
 | after `'0'` (digit) | `[]` | nothing ✓ |
 | after `' kro'`, GREEDY | `[]` | nothing ✓ |
 | after `'khid'` (group of one) | `[5]` | the token itself ✓ |
 
 The package bookkeeping was checked separately too: adding with a greedy flag,
-removal, the `SWAP` exchange, one-way transfer — all four are correct. And the
+removal, the `SWAP` exchange, one-way transfer - all four are correct. And the
 main assumption of the interface is confirmed: the list of output tokens in
-`added` is indeed a LIVE reference (42 were appended from outside — the processor sees it
+`added` is indeed a LIVE reference (42 were appended from outside - the processor sees it
 without any state update).
 
 The CLI flags of this build were also checked: `--no-async-scheduling` and
 `--logits-processors` both exist, so the two key measurements of the night will
 not fail at startup.
 
-### 26.08, 01:50 — the glitch counter does not measure the damage. The ceiling remains
+### 26.08, 01:50 - the glitch counter does not measure the damage. The ceiling remains
 
 I checked whether the two measures overlap at all, and the answer turned out to be
 destructive for half of the evening's conclusions.
@@ -3122,7 +3122,7 @@ the glitch counter is not an indicator of text quality.
    benefit is about zero. I keep the measurement in the queue (it is cheap, and it is an honest
    check of the prediction), but there are no more hopes for it.
 
-2. **"`min_p` is better than the ceiling" — the conclusion is withdrawn.** Those 5/36 were measured only
+2. **"`min_p` is better than the ceiling" - the conclusion is withdrawn.** Those 5/36 were measured only
    by the counter, and the runs then did not yet store tokens, so non-canonicity
    is not counted for them at all. In those experiments where tokens DO exist, the picture is different:
 
@@ -3139,18 +3139,18 @@ the glitch counter is not an indicator of text quality.
 
 **The temperature ceiling is the only one that gets close to the reference** (0.6 against 0.0 for GGUF
 and greedy). `min_p=0.2` gives 1.8, that is, better than the baseline but three times worse than
-the ceiling. The repetition penalty 2.6 ≈ baseline — once again it is confirmed that it never worked
+the ceiling. The repetition penalty 2.6 ≈ baseline - once again it is confirmed that it never worked
 although the glitch counter showed a threefold improvement.
 
 **Decision: the ceiling remains in production, the `min_p` floor is NOT enabled.** To the queue
-`pidloha-005` was added — to re-measure 0.05 now with token saving, because the old
+`pidloha-005` was added - to re-measure 0.05 now with token saving, because the old
 result proves nothing.
 
 ⚠️ And this is already the same lesson again: **do not draw conclusions from a measure that has not been
 verified against an independent one.** First the repetition penalty burned this way, now almost
 the whole `min_p` axis burned.
 
-### 26.08, 02:00 — inventory: what this build really can do with weights
+### 26.08, 02:00 - inventory: what this build really can do with weights
 
 Checked in the code and on a live card, not from memory.
 
@@ -3181,19 +3181,19 @@ of VRAM).
 
 ⚠️ The KERNEL was checked, not the end-to-end path. Whether the dispatcher
 `compressed-tensors` builds two different schemes in one model and whether the
-loader breaks on mixed forms — is not checked. This is the next step, and it is
+loader breaks on mixed forms - is not checked. This is the next step, and it is
 cheap: one model, two groups, an attempt at startup.
 
-**For comparison — llama.cpp in LM Studio** (backend 2.30.0, `b1a064ab`):
+**For comparison - llama.cpp in LM Studio** (backend 2.30.0, `b1a064ab`):
 `libggml-hip.so` is built EXPLICITLY for `gfx1030` and contains the unpacking kernels for
 `q2_K q3_K q4_0 q4_1 q4_K q5_K q6_K q8_0` and all the I-quants
 (`iq1_s iq1_m iq2_xxs iq2_xs iq2_s iq3_xxs iq3_s iq4_nl iq4_xs`).
-So **on the same hardware llama.cpp gives 3.5–8.5 bits in steps, while our
+So **on the same hardware llama.cpp gives 3.5-8.5 bits in steps, while our
 vLLM gives exactly 4 or fp16, and nothing in between.** This is the real reason why
 the GGUF reference at 5.92 bits is still unreachable in vLLM: not that the engine is better, but the choice
 of formats is wider.
 
-## 26.08 — stage 1 of the reconciliation plan: the weights of the two engines are identical
+## 26.08 - stage 1 of the reconciliation plan: the weights of the two engines are identical
 
 The first stage of the plan `docs/plan-reconciliation.md` is complete.
 
@@ -3213,7 +3213,7 @@ conversion.
 was unpacked by the standard `gguf.quants.Q4_0.dequantize_blocks`, that is, by code
 independent of the converter.
 
-⚠️ **Zero by itself proved nothing** — the converter and the check shared
+⚠️ **Zero by itself proved nothing** - the converter and the check shared
 one assumption: the order of the four-bit values in a 32-bit word and the zero offset.
 Proved separately, by comparison with the original unquantized weights
 (`~/vllm-bench/tasks/reconcile-with-original.py`):
@@ -3226,7 +3226,7 @@ Proved separately, by comparison with the original unquantized weights
 
 **The file really works.** `llama-cli` loaded it on the CPU and produced
 a meaningful text, that is, the architecture `qwen35` (48 GatedDeltaNet layers + 16
-full-attention) this build supports, not only in the code. The speed on the CPU —
+full-attention) this build supports, not only in the code. The speed on the CPU -
 prefill 10 tokens/s, generation 1.6 tokens/s; this determines the scale of the experiments.
 
 ⚠️ `llama-cli` in this build by default goes into conversational mode, and `-no-cnv` does not
@@ -3237,38 +3237,38 @@ non-interactive runs use `llama-completion`.
 and `--tensor-filter REGEX`) and `llama-eval-callback`, which prints the numeric
 values of each intermediate tensor of the graph, not just the names.
 
-## 26.08 — instruments for the comparison are ready, and the first number of stage 2
+## 26.08 - instruments for the comparison are ready, and the first number of stage 2
 
 **Three instruments.**
 
-1. `llama-zond` — our own application in `~/llama.cpp/tools/zond/` (target
+1. `llama-zond` - our own application in `~/llama.cpp/tools/zond/` (target
    `llama-zond`). The existing `llama-debug` and `llama-eval-callback` were NOT enough:
    the first saves logits only for the last position of the request and switches off the
    callback when it saves them; the second does not generate subsequent tokens and only prints
    slices to the screen. The probe saves the full logit vector at EACH step plus
    the intermediate tensors matched by name pattern into binary files.
-2. `~/vllm-bench/reference.py` — computation in `bfloat16` on the CPU.
+2. `~/vllm-bench/reference.py` - computation in `bfloat16` on the CPU.
    ⚠️ `float32` on this Xeon E5-2699 v3 is three times faster than `bfloat16`
    (540 against 1509 ms on a small model: AVX2 FMA against software emulation), but
    27B in `float32` is 108 GB, does not fit. Therefore `bfloat16`, 50 GB in memory.
-   Forward pass on 100 tokens — 420 s, generation — 17.8 s per token.
+   Forward pass on 100 tokens - 420 s, generation - 17.8 s per token.
 3. `~/vllm-bench/probe-vllm.py` + `vllm/v1/sample/logits_processor/dump_logits.py`.
    The handler sees the logits in float32 BEFORE `sample()`, that is, before temperature and
-   the cut-offs (`sampler.py:97-102`) — checked by reading the code.
+   the cut-offs (`sampler.py:97-102`) - checked by reading the code.
    ⚠️ The subagent did not set `dtype` and `max_model_len`; without them the engine would take
    `bfloat16` from `config.json` (does not work on RDNA2) and a window of 262144 (the cache does not
    fit). Added manually.
 
-**The comparison instrument** — `~/vllm-bench/reconcile.py`. The main measure of stage 2 is not
+**The comparison instrument** - `~/vllm-bench/reconcile.py`. The main measure of stage 2 is not
 the absolute difference of logits, but its ratio to the MARGIN between the first and second
 candidate: it alone decides whether the deviation can flip the choice.
-Checked on synthetic data: identical vectors — 0; a shift of the logits by a constant —
+Checked on synthetic data: identical vectors - 0; a shift of the logits by a constant -
 1.8·10⁻¹⁵ (softmax does not see it); a jump of the error at the 8th layer was detected with a ratio of
 3810, against 1.11 for the largest false one.
 
-**The first number.** The request "Stolytsia Ukrainy — tse misto" ("The capital of Ukraine is a city") splits into tokens
+**The first number.** The request "Stolytsia Ukrainy - tse misto" ("The capital of Ukraine is a city") splits into tokens
 identically in both engines: `[212396, 63890, 4096, 175546, 1892, 159043, 151104,
-149487]` — almost all from the distant tail of the vocabulary.
+149487]` - almost all from the distant tail of the vocabulary.
 
 | step | reference bf16 | llama.cpp 4 bits | margin | max Δ | Δ/margin |
 |---|---|---|---|---|---|
@@ -3279,7 +3279,7 @@ identically in both engines: `[212396, 63890, 4096, 175546, 1892, 159043, 151104
 **The error of four-bit quantization exceeds the margin between the first and
 second candidates by 2-7 times.** The choice holds on chance, and at the third step
 it flips. At the same time both texts are good Ukrainian ("never sleeps"
-against "receives millions of tourists every year") — quantization by itself in
+against "receives millions of tourists every year") - quantization by itself in
 greedy mode does not produce artifacts.
 
 ⚠️ **A FLAW OF THE DESIGN, found right here.** Steps 3 to 19 of this table are
@@ -3289,12 +3289,12 @@ a property of different sentences, not of the engine. The correct way is TEACHER
 run both engines through the same chain of tokens and compare the distributions
 at every position of one forward pass. Commissioned for both instruments.
 
-## 26.08 — stage 2 complete: THE ENGINE IS NOT TO BLAME (in the checked mode)
+## 26.08 - stage 2 complete: THE ENGINE IS NOT TO BLAME (in the checked mode)
 
 Both engines went through the same request on BIT-IDENTICAL weights
 (`~/models/Qwen3.8-27B-RTN-g32sym` and the file made from it
 `Qwen3.8-27B-RTN-g32sym-Q4_0.gguf`), greedily, with a fixed seed.
-llama.cpp — on the CPU, vLLM — on two cards with TP=2.
+llama.cpp - on the CPU, vLLM - on two cards with TP=2.
 
 **They generated an IDENTICAL chain of 20 tokens**, character for character:
 `', iake shchoroku pryimaie miliony turystiv. I, zvychai'` ("which receives millions of tourists every year. And, as usual").
@@ -3307,12 +3307,12 @@ Thus the context at each step was identical, and the comparison is valid for all
 | 1 | ` iake` | ` iake` | 0.250 | 1.796 | 1.766 | **0.145** |
 | 2 | ` ne` | ` shch` | 0.312 | 1.300 | 1.301 | **0.150** |
 
-The median share of "engine divergence / quantization cost" — **0.011**.
+The median share of "engine divergence / quantization cost" - **0.011**.
 
 **Conclusion.** Two independent implementations, with different kernels, on different hardware
 (CPU against two GPUs), agree to within ~0.15 of a logit, whereas
-quantization costs 1.8-1.9. The plan's hypothesis — "a small deviation in the math
-of the engine" — in this mode is REFUTED. The damage is produced precisely by four-bit
+quantization costs 1.8-1.9. The plan's hypothesis - "a small deviation in the math
+of the engine" - in this mode is REFUTED. The damage is produced precisely by four-bit
 quantization, not by the engine.
 
 ⚠️ **The limits of the claim, and they are essential.** The mode checked: greedy choice,
@@ -3335,13 +3335,13 @@ from the launch script belongs to `__main__`, which the worker does not have. Th
 are passed by environment variables, which the workers inherit themselves. It is also needed
 `VLLM_ALLOW_INSECURE_SERIALIZATION=1`.
 
-## 26.08 — refinement of the measure and check of the differences of the production mode
+## 26.08 - refinement of the measure and check of the differences of the production mode
 
 **The measure was corrected, and this changed the numbers threefold.** At first I took as the main measure
 the LARGEST difference of the logit over the whole vocabulary. It is wrong: the largest difference
 falls mostly on tokens that are not even close to competing for first place.
 By it, it came out that at steps with a margin of 0.04-0.14 the choice would have to
-flip — yet it did not flip EVEN ONCE out of twenty.
+flip - yet it did not flip EVEN ONCE out of twenty.
 
 The correct measure is the **shift of the MARGIN ITSELF** between the first and second candidate, that is,
 how much the second engine brings closer together or pushes apart the same pair of tokens. A check
@@ -3378,22 +3378,22 @@ works; a long context is checked separately.
 * ⚠️ Subagent processes (`llama-zond`, `reference.py`) open `/dev/kfd`
   even when they compute on the CPU and when empty device visibility variables are set for them.
   The computations do run on the CPU, but a context on the card
-  is created — for the purity of measurements this has to be taken into account.
+  is created - for the purity of measurements this has to be taken into account.
 
 **Teacher forcing is ready and verified**: the logits from `--forced-tokens` match
 step-by-step generation with a difference of **exactly 0.0** at all positions and all
 tokens of the vocabulary.
 
-## 26.08 — the scale of one's own noise: the engines agree among themselves no worse than one implementation with itself
+## 26.08 - the scale of one's own noise: the engines agree among themselves no worse than one implementation with itself
 
 While checking teacher forcing on the reference, I came across the most important number of the whole
 experiment. The `bf16` reference logits obtained in ONE pass over the whole chain do NOT
 match the logits of the same reference obtained STEP BY STEP: the largest
-difference 0.219, the mean 0.017. This is the same model, the same weights, the same code —
+difference 0.219, the mean 0.017. This is the same model, the same weights, the same code -
 the only difference is how many tokens are processed at a time. In half precision
 the order of summation changes, and so does the result.
 
-⚠️ In `llama.cpp` the same check gave **exactly 0.0** — it computes in fp32 on
+⚠️ In `llama.cpp` the same check gave **exactly 0.0** - it computes in fp32 on
 the CPU with an unchanged order of reduction. That is, this is a property NOT of the comparison, but
 of half precision itself.
 
@@ -3408,7 +3408,7 @@ the first and second candidate, 20 steps):
 | **four-bit quantization** | **0.11-0.45** |
 
 **Main conclusion of stage 2.** Two independent engines agree with each other to an accuracy
-of 0.042 — only twice as large as 0.022, with which ONE implementation agrees with itself
+of 0.042 - only twice as large as 0.022, with which ONE implementation agrees with itself
 when the batch size changes. That is, the divergence of the engines does not go beyond the limits of
 ordinary numerical noise of half precision. There is no defect in the mathematics of vLLM.
 
@@ -3419,17 +3419,17 @@ suitable for measurements finer than this quantity. If better resolution is ever
 compute the reference in `float32` (27B does not fit into memory,
 it would have to be done layer by layer) or compare only identical processing modes with each other.
 
-## 26.08 — ⚠️ llama.cpp SUBSTITUTES the request text: handling of control sequences
+## 26.08 - ⚠️ llama.cpp SUBSTITUTES the request text: handling of control sequences
 
 The first measurement on a long context (8000 tokens) gave a margin shift of **2.16**
-against 0.042 on a short one — that is, the divergence of the engines was apparently 50 times worse.
+against 0.042 on a short one - that is, the divergence of the engines was apparently 50 times worse.
 This turned out to be an INSTRUMENT DEFECT, and here is how it gave itself away.
 
 The token chains had different lengths: 5 steps in llama.cpp against 6 in vLLM.
 The alignment check showed that when shifted by one step the mean largest
-difference drops from 13.4 to 3.6 — a sign of comparing different positions.
+difference drops from 13.4 to 3.6 - a sign of comparing different positions.
 
-The real cause: the requests were DIFFERENT. llama.cpp counted 8002 tokens, vLLM —
+The real cause: the requests were DIFFERENT. llama.cpp counted 8002 tokens, vLLM -
 8000. The divergence begins at position 7985:
 
 ```
@@ -3438,11 +3438,11 @@ vLLM     : '.\\'  'nThe'        ' capital' …
 ```
 
 In the text of the log, inside the table, there stands a LITERAL sequence of two
-characters — a backslash and "n". `llama-cli`/`llama-zond` by default process
+characters - a backslash and "n". `llama-cli`/`llama-zond` by default process
 control sequences (`-e, --escape, --no-escape`) and turned it into
 a real line break, that is, they SUBSTITUTED the request text.
 
-**Rule: for comparison always `--no-escape`, and better still — teacher forcing
+**Rule: for comparison always `--no-escape`, and better still - teacher forcing
 with a ready chain of tokens (`--forced-tokens`), which excludes the question
 of tokenization altogether.** Before any comparison, verify `prompt_tokens.bin` of both
 engines for identity.
@@ -3451,7 +3451,7 @@ engines for identity.
 `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`") on this machine is HARMFUL:
 this mode breaks the allocator so that even `torch.zeros(1)` fails.
 
-## 26.08 — long context: the engines agree here too. But the probe lies at the first step
+## 26.08 - long context: the engines agree here too. But the probe lies at the first step
 
 Context of 8000 tokens (an excerpt of this same log), requests IDENTICAL (verified
 element by element, 8000 tokens each, with `--no-escape`).
@@ -3464,7 +3464,7 @@ element by element, 8000 tokens each, with `--no-escape`).
 | **with a shift of 1** | **0.0925** | **5 of 5** |
 
 ⚠️ **A defect of the vLLM probe.** On a long request the logits handler fires an EXTRA
-time — on an intermediate part of the request, because a long request is processed in parts.
+time - on an intermediate part of the request, because a long request is processed in parts.
 This phantom record goes into `logits.bin` and `tokens.bin` FIRST, shifting everything further.
 The sign is unambiguous: the first five candidates there are the beginnings of Ukrainian sentences
 (` Rezult`, ` St`, ` Shcho`, ` Per`, logit 15.0), whereas the request ends
@@ -3472,18 +3472,18 @@ inside an English table row. In the llama.cpp distribution the token ` Rezult`
 has rank **73 330**.
 
 That the phantom does not belong to the output is proved directly: `manifest.json` shows
-`"generated_text": "` ✅ |\n\n**"` — that is, the engine DISCARDED this token.
+`"generated_text": "` ✅ |\n\n**"` - that is, the engine DISCARDED this token.
 
 **Comparison rule:** align the vLLM logits by `generated_tokens` from
 `manifest.json`, taking the LAST N records, not the first. On a short request
-(8 tokens) there is no phantom, because the request fits into one part — that is exactly why it
+(8 tokens) there is no phantom, because the request fits into one part - that is exactly why it
 did not show up earlier.
 
 **Summary for context:** margin shift between the engines 0.042 at 8 tokens and
 0.0925 at 8000. There is growth, but it is four times smaller than the cost of quantization
 (0.11-0.45) and of the same order as the engines' own half-precision noise (0.022).
 
-**Graph capture could NOT be verified** — five attempts, none reached
+**Graph capture could NOT be verified** - five attempts, none reached
 the computations: three times lack of memory at the stage `profile_cudagraph_memory` (it runs BEFORE
 the allocation of the cache and itself creates intermediate quantities for the whole batch), once
 `hipErrorIllegalAddress` while loading the weights (a known startup defect; the driver
@@ -3491,9 +3491,9 @@ survived). This is the only one of the four differences of the production mode t
 unverified, and for it there is a precedent: garbage with MTP and 4 draft tokens was
 a CUDA-graph defect.
 
-## 26.08 — switching models on request
+## 26.08 - switching models on request
 
-`~/models/model-switch.sh` — selecting the model that the service serves, without editing the unit:
+`~/models/model-switch.sh` - selecting the model that the service serves, without editing the unit:
 
 ```
 model-switch.sh --awq     production AWQ (group 128, with calibration)
@@ -3511,7 +3511,7 @@ manual runs work as before. The unit was not changed at all.
 cards together. "On request" here means switching (about two minutes), not
 two servers side by side.
 
-**ComfyUI node:** `video-upscale/ComfyUI/custom_nodes/vllm_qwen/` — its own,
+**ComfyUI node:** `video-upscale/ComfyUI/custom_nodes/vllm_qwen/` - its own,
 using only the standard library. The built-in ComfyUI nodes for language models
 go through the Comfy cloud service with its keys and do not allow an arbitrary
 address to be set, and third-party packs would have to be pulled from the network.
@@ -3521,7 +3521,7 @@ vLLM needs for tensor parallelism. For text experiments, run it
 with `--cpu`; at the same time, video upscaling will not work together with vLLM. This is a limit
 of the hardware, not of the settings.
 
-## 26.08 — ⚠️ IMPORTANT CORRECTION: the correctness of the FORWARD PASS is proven, not of the sampler
+## 26.08 - ⚠️ IMPORTANT CORRECTION: the correctness of the FORWARD PASS is proven, not of the sampler
 
 Artifact run on llama.cpp with BIT-FOR-BIT IDENTICAL weights
 (`Qwen3.8-27B-RTN-g32sym-Q4_0.gguf`), the same test script `artifacts.py`, sampling
@@ -3554,7 +3554,7 @@ sampling** (the order of applying temperature, top_k, top_p, the stream
 of random numbers)? The next step is the same test machine on vLLM with the SAME
 RTN-g32sym weights.
 
-## 26.08 — the samplers of the two engines apply temperature in the OPPOSITE order
+## 26.08 - the samplers of the two engines apply temperature in the OPPOSITE order
 
 Checked by reading the sources of both engines.
 
@@ -3568,7 +3568,7 @@ random_sampled, processed_logprobs = self.topk_topp_sampler(
     sampling_metadata.top_k, sampling_metadata.top_p)
 ```
 
-**llama.cpp** (`common/common.h:260-270`) — the default chain, temperature LAST:
+**llama.cpp** (`common/common.h:260-270`) - the default chain, temperature LAST:
 
 ```
 penalties -> dry -> top_n_sigma -> top_k -> typical_p -> top_p -> min_p
@@ -3590,7 +3590,7 @@ Comparing the engines at `t≠1` without accounting for the order means comparin
 SETTINGS, not engines. The same kind of trap as the one already described in
 `artifacts.py` on the default values of llama.cpp.
 
-## 26.08 — ANSWER: the WEIGHTS are to blame, not the engine. Verified under sampling
+## 26.08 - ANSWER: the WEIGHTS are to blame, not the engine. Verified under sampling
 
 The same test script `artifacts.py`, the same sampling parameters (`t=1,0, top_k=20, top_p=0,95,
 min_p=0`), 36+36 runs, on BIT-FOR-BIT IDENTICAL `RTN-g32sym` weights.
@@ -3614,7 +3614,7 @@ nothing". That conclusion rested on the GLITCH COUNTER (`weights-awq-g64` 6/16 a
 By the honest measure the group matters the most of all the factors examined.
 
 ⚠️ Limits: `weights-rtn-g128` has only n=11, so the contributions of "finer group"
-and "no calibration" cannot be separated with these data — only their combined effect is significant.
+and "no calibration" cannot be separated with these data - only their combined effect is significant.
 To separate them, a series of 36 RTN-g128 runs and, preferably, AWQ-g32 is needed.
 
 **Practical consequence.** `~/models/Qwen3.8-27B-RTN-g32sym` for Ukrainian
@@ -3631,7 +3631,7 @@ but for English these two runs should be considered invalid.
 
 *(Section removed: the author's local client setup, not related to the engine.)*
 
-## 26.08 — `reasoning_effort`: reaches BOTH engines; my earlier claim about llama.cpp verbosity was WRONG
+## 26.08 - `reasoning_effort`: reaches BOTH engines; my earlier claim about llama.cpp verbosity was WRONG
 
 **The parameter works in both.** vLLM passes it as variables of the conversation template
 (`entrypoints/openai/chat_completion/protocol.py:579`), llama.cpp into
@@ -3640,18 +3640,18 @@ contains the SAME template (6 mentions of `reasoning_effort`), so the behavior i
 
 **All the logic is in the MODEL's template, not in the engines** (`chat_template.jinja:45-56`):
 
-* `xhigh` (the default) — inserts the instruction "think carefully, validate key assumptions,
+* `xhigh` (the default) - inserts the instruction "think carefully, validate key assumptions,
   consider plausible alternatives, prioritize correctness";
-* `low` — "keep your thinking brief and focused, moving directly to the
+* `low` - "keep your thinking brief and focused, moving directly to the
   conclusion";
-* `medium` — **inserts nothing**; there is no branch for it in the template.
+* `medium` - **inserts nothing**; there is no branch for it in the template.
 
 So this is a SENTENCE-LEVEL INSTRUCTION in the system prompt, not a hard budget. Therefore
 the length of reasoning changes loosely and NON-monotonically, and in the same way in both engines.
 
 ⚠️ **Valid values: `low`, `medium`, `xhigh`. The value `high` does NOT exist.**
 vLLM returns 400, llama.cpp returns a Jinja exception as plain text of the response. In Open
-WebUI there is a "Custom" field — that is exactly where `xhigh` must be entered.
+WebUI there is a "Custom" field - that is exactly where `xhigh` must be entered.
 
 ### Correction of the earlier entry
 
@@ -3675,10 +3675,10 @@ the third independent proof of the same conclusion.
 ⚠️ The same kind of trap, already described twice in this journal: comparing
 the engines WITHOUT an explicitly set sampling measures SETTINGS, not engines.
 
-## 26.08 — ⚠️ two errors in the streaming of the router
+## 26.08 - ⚠️ two errors in the streaming of the router
 
 The client saw: `Response payload is not completed: <TransferEncodingError: 400,
-message='Not enough data to satisfy transfer length header.'>` — on BOTH
+message='Not enough data to satisfy transfer length header.'>` - on BOTH
 engines, that is, the defect was in the intermediary, not in the engines.
 
 **1. The client closed before the stream was read.** It happened like this:
@@ -3690,7 +3690,7 @@ async with httpx.AsyncClient(...) as cl:
     return StreamingResponse(relay(), ...)   # ← the block ends HERE
 ```
 
-`async with` closes at `return`, while the Starlette generator reads LATER —
+`async with` closes at `return`, while the Starlette generator reads LATER -
 by then the connection is dead and the body is cut off. The client is created INSIDE
 the generator.
 
@@ -3698,24 +3698,24 @@ the generator.
 the transfer encoding, and Starlette applies its own on top, a double encoding
 that the client does not decode either.
 
-Checked after the fix: directly through the router — 502 chunks and
-`[DONE]`; through Open WebUI — 1502 chunks, no errors; the streamed
+Checked after the fix: directly through the router - 502 chunks and
+`[DONE]`; through Open WebUI - 1502 chunks, no errors; the streamed
 switch notification also arrives intact.
 
 ⚠️ Both errors are visible ONLY in streaming mode. My checks before that
 were run without `stream`, which is why they did not find them. Both modes must be checked separately.
 
-## 26.08 — ⚠️ in the LIVE chat the engines were compared with DIFFERENT settings
+## 26.08 - ⚠️ in the LIVE chat the engines were compared with DIFFERENT settings
 
 Measured through `/props` of the llama-server itself:
 
 | parameter | vLLM (service) | llama.cpp (default) |
 |---|---|---|
 | `min_p` | 0.0 | **0.05** ← cuts off the tail of the distribution |
-| order | temperature → `top_k` → `top_p` | `top_k` → `top_p` → `min_p` → **temperature** |
+| order | temperature -> `top_k` -> `top_p` | `top_k` -> `top_p` -> `min_p` -> **temperature** |
 | ceiling | temperature ≤ 0.3, `top_p` ≤ 0.9 | none |
 
-So llama.cpp without explicit parameters itself suppresses rare tokens — exactly the thing
+So llama.cpp without explicit parameters itself suppresses rare tokens - exactly the thing
 we are studying. A comparison "by eye" in the chat window measured the SETTINGS, not the
 engines, and showed llama.cpp as cleaner without grounds.
 
@@ -3736,13 +3736,13 @@ Checked with the `/completion` response with `verbose`: llama.cpp indeed applied
 `['temperature','top_k','top_p','min_p']`.
 
 The router prints the effective parameters of each request to
-`~/vllm-logs/router.log` — lines of the form
+`~/vllm-logs/router.log` - lines of the form
 `[model] t=0.3 top_p=0.9 top_k=20 min_p=0.0 reasoning=low`.
 
 ## Can vLLM be given a GGUF format with flexible UD quantization (26.08)
 
 The question was posed as follows: can vLLM read GGUF files where DIFFERENT tensors
-are quantized differently (so-called UD builds — Unsloth Dynamic, `UD-Q4_K_XL`),
+are quantized differently (so-called UD builds - Unsloth Dynamic, `UD-Q4_K_XL`),
 and what this would cost in speed.
 
 ### Starting point: vLLM no longer has this
@@ -3781,7 +3781,7 @@ For comparison, our own `RTN-g32sym-Q4_0.gguf`: only Q4_0 (68.5%),
 F16 (31.4%) and F32. So "flexibility" here means **nine different types in one
 file**, including the IQ family, which requires lookup tables.
 
-### Flexible quantization is supported — and even by design
+### Flexible quantization is supported - and even by design
 
 The type is stored not globally but separately for each tensor, and even for
 each part of a merged layer (`shard_weight_type`). `apply()` has a direct branch
@@ -3803,8 +3803,8 @@ out = torch.cat(result, axis=1)
 So the fusion (`qkv_proj`, `gate_up_proj`) **falls apart** into separate multiplications,
 as soon as the parts have different types. Measured on our file:
 
-* `qkv_proj` — of mixed types in **17 of 17** layers (100%);
-* `gate_up_proj` — in **25 of 65** (38%).
+* `qkv_proj` - of mixed types in **17 of 17** layers (100%);
+* `gate_up_proj` - in **25 of 65** (38%).
 
 Example of layer 63: `attn_q` Q5_K, `attn_k` Q6_K, `attn_v` Q8_0.
 
@@ -3814,7 +3814,7 @@ In addition, the parts are padded with zeros to the widest row. The calculated c
 
 ### Our architecture is supported
 
-The application has `weights_adapter/qwen3_5.py` — a complete adapter for Qwen3.5/3.6,
+The application has `weights_adapter/qwen3_5.py` - a complete adapter for Qwen3.5/3.6,
 with the mapping of GatedDeltaNet names (`ssm_alpha`, `ssm_beta`, `ssm_conv1d`,
 `ssm_out`), the restoration of the head layout (`GGUFHeadTilingLayout`) and even
 reading the MTP draft from the `nextn` block. All the vLLM interfaces it imports
@@ -3828,7 +3828,7 @@ RDNA2 is not an obstacle.
 Row-split layers (`ffn_down`, `attn_output`, `ssm_out`) are cut in
 PACKED bytes in half (`params.py: load_row_parallel_weight`). Therefore
 the number of blocks in a row must be even. Checked over all such
-tensors of our file — **it holds everywhere**:
+tensors of our file - **it holds everywhere**:
 
 | layer | type | K | block | blocks/row |
 |---|---|---|---|---|
@@ -3839,7 +3839,7 @@ tensors of our file — **it holds everywhere**:
 
 ### Two real obstacles
 
-**1. The build under ROCm — there is NO obstacle (checked by a run on 26.08).**
+**1. The build under ROCm - there is NO obstacle (checked by a run on 26.08).**
 
 ⚠️ Here I first wrote a false statement obtained from a subagent, and retold
 it aloud. It was claimed that `setup.py` never declares the macro `USE_ROCM`,
@@ -3905,7 +3905,7 @@ passes, half precision is allowed. It is necessary to fix `-DUSE_ROCM` in
 the more expensive unpacking of the K/IQ types and, above all, from the fused kernel on
 prefill. Not checked by running.
 
-## GGUF/UD in vLLM: stages 1–2 completed (26.08)
+## GGUF/UD in vLLM: stages 1-2 completed (26.08)
 
 The plan is `docs/plan-gguf-ud.md`.
 
@@ -3924,13 +3924,13 @@ All five kernels are registered and available:
 `ggml_moe_a8`, `ggml_moe_a8_vec`. `ops._cuda_kernel_available()` returns
 `True`, that is, the C++/HIP path is running, not the fallback Triton.
 
-⚠️ `dir(torch.ops._C_gguf)` shows only TWO operations out of five — the namespace in
+⚠️ `dir(torch.ops._C_gguf)` shows only TWO operations out of five - the namespace in
 torch is filled lazily. The check must be done with `getattr`, otherwise it seems that
 half of the kernels are missing.
 
 ### Stage 2: small model, mixed types
 
-`Qwen3-0.6B` was converted to GGUF `Q4_K_M` — mixed by itself
+`Qwen3-0.6B` was converted to GGUF `Q4_K_M` - mixed by itself
 (169 Q4_K tensors, 29 Q6_K, 113 F32). One card, `float16`, greedy
 generation of 24 tokens, a request without a template.
 
@@ -3950,20 +3950,20 @@ have been ruled out.
 
 ⚠️ `llama-cli` is NOT suitable for such a check: even with `-no-cnv` it
 inserts the chat template and starts with reasoning. Comparison is possible only
-with a raw request — `llama-zond`.
+with a raw request - `llama-zond`.
 
 ⚠️ A trap I fell into again: a background shell task dies together with
 the call that hit the time limit. It must be run with `setsid nohup`, as well as
 the `agy` subagents (see the memory entry `agy-detach-from-session`).
 
-### Stage 3: our model on two cards — works
+### Stage 3: our model on two cards - works
 
 `Qwen3.8-27B-UD-Q4_K_XL.gguf`, TP=2, `float16`, without graphs.
 
-* loading **1104.5 s** (18.4 min) — limited by reading 17.5 GB from an HDD;
+* loading **1104.5 s** (18.4 min) - limited by reading 17.5 GB from an HDD;
 * the weights took **8.97 GiB per card** (the estimate gave 8.45; the difference is overhead
   outside torch);
-* KV cache — 3.24 GiB, that is, **65 054 tokens** at a window of 8192.
+* KV cache - 3.24 GiB, that is, **65 054 tokens** at a window of 8192.
 
 ⚠️ The first launch failed not because of the application, but because of my script: at TP=2 vLLM
 spawns workers via `spawn`, and without the guard `if __name__ == "__main__"`
@@ -3986,7 +3986,7 @@ On the request "Poltava is a city that", where AWQ gave glitches
 the Poltava Local History Museum".
 
 ⚠️ These are TWO requests under greedy generation, not a measurement. Significance cannot be
-derived from them — it will be at stage 6 (`artifacts.py`, non-canonicity,
+derived from them - it will be at stage 6 (`artifacts.py`, non-canonicity,
 permutation test). Recorded as a reason to bring the matter to an end, not as
 a result.
 
@@ -4002,15 +4002,15 @@ window 32768, `--enforce-eager`, KV cache 100 352 tokens.
 | 8192 | 380.8 | 4.90 |
 | 20000 | 313.2 | 2.37 |
 
-**Prefill** — 360–386 tokens/s.
+**Prefill** - 360-386 tokens/s.
 
 ⚠️ Here I recorded a false conclusion: "at the level of the production build". The comparison
 was made with numbers taken on a DIFFERENT test machine. When AWQ was re-measured on the same
-test machine the same day (see below), it turned out that prefill drops by 15–27%.
+test machine the same day (see below), it turned out that prefill drops by 15-27%.
 The correct statement: the twice-as-bad result that I predicted because of the fused MMQ kernel
 did not happen, but the drop is there.
 
-**Decode — 6.7 against 34.5 for the production build, and it drops to 2.37 at 20 thousand.**
+**Decode - 6.7 against 34.5 for the production build, and it drops to 2.37 at 20 thousand.**
 (AWQ drops only from 34.50 to 31.58 between 572 and 8785).
 
 ⚠️ The comparison is UNFAIR: the production numbers were measured with graph capture, while this
@@ -4027,9 +4027,9 @@ The test script `~/vllm-bench/measure-gguf.py`. Two things were deliberately don
 * warm-up runs on a separate short request, so as not to place in the cache anything
   shared with what we measure;
 * the number of tokens is taken from the server's `usage`, not from counting the pieces
-  of the stream — on this point the test machine has already lied once.
+  of the stream - on this point the test machine has already lied once.
 
-### Graph capture WORKS (26.08) — question closed
+### Graph capture WORKS (26.08) - question closed
 
 In the list of "what is open", graph capture hung unconfirmed: earlier
 there were five failed attempts (three times a memory shortage in `profile_cudagraph_memory`,
@@ -4045,10 +4045,10 @@ Graph capturing finished in 4 secs, took 1.05 GiB
 
 Conditions: TP=2, `float16`, window 32768, `--max-num-seqs 8`,
 `--gpu-memory-utilization 0.90`. Because of this the KV cache fell from 100 352 to
-54 613 tokens — 1.05 GiB went to graphs.
+54 613 tokens - 1.05 GiB went to graphs.
 
 The output under graphs was checked separately (there was a precedent with garbage under graphs
-with MTP): the text is clean and matches the bf16 reference at the beginning —
+with MTP): the text is clean and matches the bf16 reference at the beginning -
 ", which never sleeps. Here there is always somewhere to go, something to look at…".
 
 The probable cause of the former failures is precisely the memory shortage: the AWQ weights left
@@ -4077,7 +4077,7 @@ Overriding with ROCM_ATTN out of potential backends: ['ROCM_ATTN', 'TRITON_ATTN'
 ```
 
 So with `auto` the cache is sixteen-bit, our `TURBOQUANT` path is rejected,
-and the fallback `ROCM_ATTN` runs — without our speed-ups (softmax segments,
+and the fallback `ROCM_ATTN` runs - without our speed-ups (softmax segments,
 a single pipeline stage). The production service runs on `int8_per_token_head`.
 
 ⚠️ This is the same error we already fell into once when comparing engines:
@@ -4088,7 +4088,7 @@ run is with an eight-bit cache.
 ### The decode collapse was NOT in the weights, but in the attention path
 
 With an eight-bit cache (`--kv-cache-dtype int8_per_token_head`) vLLM takes
-`TRITON_ATTN` — the same path for which our speed-ups were written.
+`TRITON_ATTN` - the same path for which our speed-ups were written.
 The decode curve flattened out immediately:
 
 | prompt | fp16 cache (ROCM_ATTN) | int8 cache (TRITON_ATTN) |
@@ -4120,25 +4120,25 @@ the IQ family, a larger weight volume (16.89 against ~15 GiB in memory).
 conclusion they should be re-measured with `~/vllm-bench/measure-gguf.py` on the same
 configuration.
 
-### Stage 6: UD quality — numbers exist, but the comparison is not yet honest
+### Stage 6: UD quality - numbers exist, but the comparison is not yet honest
 
 `artifacts.py --tag ud-vllm --runs 36` on the server with the eight-bit cache and
-graphs. Suitable Ukrainian runs — 25.
+graphs. Suitable Ukrainian runs - 25.
 
 The measure is non-canonicity (median), significance is a permutation test on the
 difference of medians, 20 000 permutations (`~/vllm-bench/significance.py`).
 
 | comparison with `ud-vllm` (median **1.40**) | median | p |
 |---|---|---|
-| `base-fp16` | 2.92 | **0.0415** — UD better |
+| `base-fp16` | 2.92 | **0.0415** - UD better |
 | `weights-awq-g64` | 2.33 | 0.28 |
 | `weights-rtn-g128` | 2.14 | 0.36 |
 | `vllm-identical` | 0.78 | 0.59 |
-| `gguf-equal` | 0.00 | **0.0121** — UD WORSE |
+| `gguf-equal` | 0.00 | **0.0121** - UD WORSE |
 
 **The `gguf-equal` row must be set aside.** This is a measurement on **llama.cpp**,
 not on vLLM (journal, the section on identical weights: "llama.cpp / other GGUF").
-So there the engine, the weights and — most importantly — the sampler all differ. In that
+So there the engine, the weights and - most importantly - the sampler all differ. In that
 same table next to it stand `greedy (t=0)` also with 0.0 and
 `ceiling 0.3` with 0.6. So zero non-canonicity is the signature NOT of quality weights, but of
 a muted sampling: both the greedy selection and the temperature ceiling, and the default for
@@ -4160,7 +4160,7 @@ day, with the same server configuration** (int8 cache, graphs, window 32768,
 
 Both servers: TP=2, `float16`, window 32768, `--max-num-seqs 8`,
 `--kv-cache-dtype int8_per_token_head`, `--gpu-memory-utilization 0.90`,
-graphs enabled. One test machine — `~/vllm-bench/measure-gguf.py`, the same day.
+graphs enabled. One test machine - `~/vllm-bench/measure-gguf.py`, the same day.
 
 | prompt | prefill AWQ | prefill UD | difference | decode AWQ | decode UD | difference |
 |---|---|---|---|---|---|---|
@@ -4172,10 +4172,10 @@ graphs enabled. One test machine — `~/vllm-bench/measure-gguf.py`, the same da
 KV cache: AWQ 125 220 tokens, UD 93 622 (the UD weights are larger).
 
 **The test machine checked itself:** AWQ gave 34.13 tokens/s on a short context,
-while the journal of earlier measurements records 33.8–34.50. The match means that
+while the journal of earlier measurements records 33.8-34.50. The match means that
 the new test machine measures the same as the old one.
 
-**The cost of UD — levels of 15–27% on prefill and 20–25% on decode.** Constant over the whole
+**The cost of UD - levels of 15-27% on prefill and 20-25% on decode.** Constant over the whole
 range, that is, this is neither a threshold nor a collapse, but a uniform surcharge. The components
 are known from the breakdown: the disintegrated fusion `qkv` (three multiplications instead of one in all
 17 full-attention layers), more expensive unpacking of Q5_K/Q6_K and the IQ family,
@@ -4192,7 +4192,7 @@ ONLY the number of runs changed:
 | `awq-long` | 57 | **1.42** | 9% |
 
 The median fell by half from the mere increase of the sample. This is not the effect of
-settings, nor a different model — this is noise.
+settings, nor a different model - this is noise.
 
 **Consequence for the earlier conclusions.** An hour earlier I showed a table where
 UD (1.40) looked twice as good as AWQ (2.90), p=0.111. With an honest sample
@@ -4204,20 +4204,20 @@ awq-long: n=57 median=1.42
 difference = +0.02,  p = 1.0000
 ```
 
-**Broader consequence.** A large part of the tables in this journal was taken on 10–25
+**Broader consequence.** A large part of the tables in this journal was taken on 10-25
 suitable runs: `weights-awq-g64` (10), `weights-rtn-g128` (11),
 `base-fp16` (23), `vllm-identical` (19), `llamacpp-identical` (22),
 `gguf-equal` (22). All numbers with such samples must be considered
 APPROXIMATE. In particular, the conclusion "the difference between the AWQ-g128 and RTN-g32 weights
 is significant, p=0.0005" should be re-measured.
 
-**Rule for the future: at least 100 runs of the test machine** (yields ~55–60
+**Rule for the future: at least 100 runs of the test machine** (yields ~55-60
 suitable Ukrainian runs). 36 runs, which until now were considered the norm,
-yield ~22 suitable ones — and that is not enough.
+yield ~22 suitable ones - and that is not enough.
 
 ⚠️ This is the fourth time in this work that I nearly took a measurement artifact
 for a property of the system. The previous three: sampling instead of the engine;
-`min_p` and the order of samplers in llama.cpp; the attention path instead of the weights. Now —
+`min_p` and the order of samplers in llama.cpp; the attention path instead of the weights. Now -
 the sample size.
 
 ### Stage 6, final: mixed UD quantization does NOT add quality
@@ -4240,12 +4240,12 @@ NOT significant at the 0.05 level
 Glitch counter (unreliable, but it is interesting that the direction is the same):
 AWQ 30 of 100, UD 43 of 100.
 
-**Conclusion.** The hypothesis for which everything was done — that the mixed scheme, where
-the sensitive tensors remain at five-to-six bits, will remove the artifacts of Ukrainian —
+**Conclusion.** The hypothesis for which everything was done - that the mixed scheme, where
+the sensitive tensors remain at five-to-six bits, will remove the artifacts of Ukrainian -
 **was not confirmed**. There is no difference; the point estimate is even slightly in favour of
 the production AWQ.
 
-Together with the speed measurements this gives an unambiguous answer: **UD costs 20–25%
+Together with the speed measurements this gives an unambiguous answer: **UD costs 20-25%
 of throughput and gives nothing measurable in return.** There is no basis for making it
 the production model.
 
@@ -4254,7 +4254,7 @@ bits, and no recipe for DISTRIBUTING the bits cures it. Now the list of
 failed recipes (group, NF4, calibration) is joined by mixed bit-width as well.
 
 **What has been gained at the same time and remains useful:**
-* vLLM now can read GGUF of any mixed quantization on gfx1030 —
+* vLLM now can read GGUF of any mixed quantization on gfx1030 -
   a fourth weight format for comparisons in the same engine has appeared;
 * graph capture is confirmed to work;
 * it was found that with `kv_cache_dtype=auto` vLLM silently takes the fallback attention path,
@@ -4263,13 +4263,13 @@ failed recipes (group, NF4, calibration) is joined by mixed bit-width as well.
 
 *(Section removed: the author's local client setup, not related to the engine.)*
 
-## 28.08 — llama.cpp returned to its own default settings
+## 28.08 - llama.cpp returned to its own default settings
 
 The router no longer imposes on llama.cpp the temperature ceiling of 0.3 and `top_p`
 0.9 and the vLLM sampler order. Now it gets exactly what `/props` shows
 of this same server: `temperature 1,0`, `top_k 20`, `top_p 0,95`, `min_p 0,05` and
-the native order `penalties → dry → top_n_sigma → top_k → typ_p → top_p → min_p
-→ xtc → temperature`, where the temperature is LAST.
+the native order `penalties -> dry -> top_n_sigma -> top_k -> typ_p -> top_p -> min_p
+-> xtc -> temperature`, where the temperature is LAST.
 
 The alignment remained only in the direction requested on 27.08: `min_p = 0,05`
 moved from llama.cpp to vLLM.
@@ -4279,7 +4279,7 @@ means that, per the measurements, suppressed the artifacts of Ukrainian. On llam
 present, so the artifacts may return there. And the engines are now **not comparable**:
 vLLM runs at 0.3, llama.cpp at 1.0. Before the next quality measurement the ceiling
 must be restored for both; for this, in `the local router` there is a switch `STELIA_DLIA_LLAMACPP`
-(currently `False`) — one word instead of searching the code.
+(currently `False`) - one word instead of searching the code.
 
 The neutral values `repeat_penalty 1,0`, `typ_p 1,0`, `top_n_sigma -1`,
 `xtc 0`, `dry 0` remained: they coincide with the llama.cpp defaults (checked against
@@ -4290,7 +4290,7 @@ of llama.cpp would not change it unnoticed.
 Checked end to end: the router prints `t=1.0 top_p=0.95 top_k=20
 min_p=0.05`, the model responds.
 
-## 28.08 — "RTN-g32sym does not load in llama.cpp": the card was occupied
+## 28.08 - "RTN-g32sym does not load in llama.cpp": the card was occupied
 
 Symptom: the model is in the Open WebUI list, but a request to it gives nothing. In the
 log of `llama-server`:
@@ -4306,7 +4306,7 @@ on card 0 and 12.8 on card 1. That is, the router started a second model on
 the occupied cards. The model itself is not to blame: on the freed cards RTN came up with the same
 window of 131072 (12.2 and 13.4 GiB, decode 20.5 tokens/s).
 
-### Why the previous server survived — `pgrep -f` again
+### Why the previous server survived - `pgrep -f` again
 
 ```python
 subprocess.run(["pkill", "-TERM", "-f", "llama-server -m"], ...)
@@ -4317,7 +4317,7 @@ for _ in range(30):
     time.sleep(1)
 ```
 
-`pgrep -f` matches the full command line — its own too. The arguments of the
+`pgrep -f` matches the full command line - its own too. The arguments of the
 `pgrep` itself become a string "`pgrep -f llama-server -m`", which contains the pattern,
 so the check "is anyone else still alive" answered "yes" ALWAYS, even on an empty
 machine:
@@ -4330,36 +4330,36 @@ $ pgrep -af "llama-server -m"
 
 Because of this the loop never ended early: it used up its 30 s and
 moved on **without any confirmation** that the cards had been freed. The signal itself
-arrives normally — `kill -TERM` terminated that process within a second. This is already the second
+arrives normally - `kill -TERM` terminated that process within a second. This is already the second
 case of the same trap in this project.
 
 *(Section removed: the author's local client setup, not related to the engine.)*
 
-## 28.08 — the temperature ceiling REVOKED: it was the one that caused the degeneration
+## 28.08 - the temperature ceiling REVOKED: it was the one that caused the degeneration
 
 **The earlier conclusion "the 0.3 ceiling cures the artifacts of Ukrainian" is recognised as false.**
 This is not a weakening of the measure, but a correction of the diagnosis.
 
 The user's observation on a difficult request ("a poem on behalf of Hermione
 Granger, in Ukrainian, with feelings and character"): with a ceiling of 0.3 the model
-fell into a literal loop inside the chain of reasoning —
+fell into a literal loop inside the chain of reasoning -
 
 ```
 "candles" / "little doors" no. "candles" / "little doors" no. "candles" / "little doors" no. ...
 ```
 
-and it did this **in both engines and in both quantizations** — in vLLM from the start, and in
-llama.cpp — only once the vLLM sampler order had been imposed on it. After the return
+and it did this **in both engines and in both quantizations** - in vLLM from the start, and in
+llama.cpp - only once the vLLM sampler order had been imposed on it. After the return
 of llama.cpp to its own defaults (`t=1,0`, temperature last) the same request
 passed **cleanly 3 times out of 3** both for UD-Q4_K_XL and for the ordinary Q4_0. The reasoning
-lasts several minutes each time — that is, the model really thinks rather than staying silent.
+lasts several minutes each time - that is, the model really thinks rather than staying silent.
 
 ### Why the earlier measurement did not catch this
 
 It measured **non-canonicity of tokens on short answers**. The ceiling indeed gives
-better numbers there — it suppresses the tail of the distribution, so the fragments are not visible. But
+better numbers there - it suppresses the tail of the distribution, so the fragments are not visible. But
 the degeneration arises on a LONG reasoning, and there were no such runs in that measurement
-at all. The instrument measured not what deteriorates — another case of the rule
+at all. The instrument measured not what deteriorates - another case of the rule
 "first check the instrument".
 
 ### What was changed
@@ -4375,7 +4375,7 @@ at all. The instrument measured not what deteriorates — another case of the ru
 ### Why the different sampler order no longer matters
 
 The whole difference between the engines came down to WHERE the temperature stands: in vLLM it is
-first (`sampler.py`), in llama.cpp it is last. At `t=1,0` this step — dividing
+first (`sampler.py`), in llama.cpp it is last. At `t=1,0` this step - dividing
 logits by one, that is, an identity, and its place in the chain changes
 nothing. The order began to matter exactly when we lowered the temperature
 with the ceiling.
@@ -4386,10 +4386,10 @@ while in llama.cpp it is applied after. The `min_p` cut itself is relative to th
 does not change under permutation; for `top_p` this affects only the second order, because it sums
 over a slightly different set.
 
-## 28.08 — Ukrainian in vLLM: the diagnosis carried down to the logits
+## 28.08 - Ukrainian in vLLM: the diagnosis carried down to the logits
 
 Complaint: on a difficult request (a poem on behalf of Hermione, `reasoning_effort=xhigh`)
-vLLM gives either an endless reasoning without an answer, or character-by-character garbage —
+vLLM gives either an endless reasoning without an answer, or character-by-character garbage -
 and this happens on ALL four models: AWQ, RTN and both GGUFs. llama.cpp on the same
 weights works.
 
@@ -4419,7 +4419,7 @@ conditions. This is a methodological error, and it should have been closed first
 | conversation template | rendering of both templates | byte-for-byte identical, 118 tokens |
 | `min_p` | `t=2,0`, 0 against 0.9 | works flawlessly |
 | random draw | 1000 samples in one request | 0.0000 outside the allowed set, TV=0.018 |
-| selection pipeline | `top_k=1` at `t=1,0` | clean — the pipeline is sound |
+| selection pipeline | `top_k=1` at `t=1,0` | clean - the pipeline is sound |
 | forward pass | top-1 at 5 context lengths | matches llama.cpp |
 | top-20 | 212 admitted tokens | 0.9% foreign, mean rank 6.27 |
 | mass and entropy of the tail | 21 contexts | identical to the third decimal place |
@@ -4454,16 +4454,16 @@ the share must be many times larger.
 
 **Why this explains EVERYTHING we saw:**
 
-* greedy generation is clean in all experiments without exception — argmax does not depend
+* greedy generation is clean in all experiments without exception - argmax does not depend
   on the order in the tail;
-* top-20, its mass and entropy coincide — the gluing does not change the sums;
-* the breakdown depends on length — the more steps, the more chances to draw
+* top-20, its mass and entropy coincide - the gluing does not change the sums;
+* the breakdown depends on length - the more steps, the more chances to draw
   a token from the shuffled tail and not get out of it further;
-* neither the cache, nor the graphs, nor the attention kernel help — they all come BEFORE the computation of the logits;
+* neither the cache, nor the graphs, nor the attention kernel help - they all come BEFORE the computation of the logits;
 * llama.cpp computes the output projection in fp32 and does not break.
 
 The lever exists: `HEADDT=float32` in `run-vllm-qwen.sh` (`--hf-overrides
-head_dtype`). The hypothesis was already put forward on 25.08 and rejected — but the then
+head_dtype`). The hypothesis was already put forward on 25.08 and rejected - but the then
 indicator was non-canonicity on SHORT answers, that is, an instrument that does not
 see what deteriorates.
 
@@ -4482,16 +4482,16 @@ fit within 1440 s (heavier projection + memory). Repeat with `CTX=32768`.
 
 Test machines must fail loudly and verify that they measure the model itself.
 
-## 28.08 — the fp32 head: four false interpretations of one error
+## 28.08 - the fp32 head: four false interpretations of one error
 
 The attempt to enable `HEADDT=float32` on the GGUF model did not come up. I named the cause
 FOUR times, and three times wrongly:
 
-1. "slow compilation of graphs for the new type" — a guess, not confirmed by anything;
-2. "`torch.mm(out_dtype=)` goes through the slow GEMM branch" — refuted by a microbenchmark:
+1. "slow compilation of graphs for the new type" - a guess, not confirmed by anything;
+2. "`torch.mm(out_dtype=)` goes through the slow GEMM branch" - refuted by a microbenchmark:
    on the shape 32768×4096 this call gives 3.35 ms against 3.62 ms in fp16, that is, it
    is FASTER;
-3. "it fails regularly, ten starts out of ten" — the experiment was set up
+3. "it fails regularly, ten starts out of ten" - the experiment was set up
    incorrectly: `vllm-off.sh` does NOT stop `llama-server`, and all ten attempts
    started on the cards where it held 24 GB;
 4. the real cause, found in the log:
@@ -4502,7 +4502,7 @@ ValueError: A head_dtype different from the model dtype is only supported
 ```
 
 In this GGUF the head is QUANTIZED, so `head_dtype` is rejected already at
-initialization — the multiplication was never reached. The check stands
+initialization - the multiplication was never reached. The check stands
 in `logits_processor.py:111`, BEFORE the fp32 branch.
 
 ⚠️ The reconnaissance subagent warned about this in advance ("if in the GGUF the head weights
@@ -4526,23 +4526,23 @@ working ways.
 
 ### What remained in the tree
 
-`VLLM_ROCM_HEAD_CHUNK` (default **0** — disabled) and the method
+`VLLM_ROCM_HEAD_CHUNK` (default **0** - disabled) and the method
 `_apply_head_fp32_chunked` in `logits_processor.py`. It is a fallback path for
 the case that the standard `out_dtype` turns out to be faulty on some shape;
 the chunking is restricted to ROCm, because on CUDA the standard call is faster.
 
 ⚠️ The cost of chunking, if enabled: ~1.2 GB of memory traffic per token against
-240 MB in fp16 (read fp16 → write fp32 → read fp32).
+240 MB in fp16 (read fp16 -> write fp32 -> read fp32).
 
 ### The host_all_reduce kernel does NOT need to be taught fp32
 
 According to the author's own measurements of the kernel (header of `csrc/rocm/host_all_reduce.cu`), at
-262144 fp16 elements it gives 141.9 µs against ~150 µs in RCCL — the advantage already
+262144 fp16 elements it gives 141.9 µs against ~150 µs in RCCL - the advantage already
 gone. 262144 fp16 = 512 KiB; the logits in fp32 are 994 KiB, that is, twice as far into
 the zone where RCCL wins. Extending the type would give a path that for the logits is harmful
 to enable.
 
-## 28.08 — fp32 head: the hypothesis refuted (partially)
+## 28.08 - fp32 head: the hypothesis refuted (partially)
 
 The switch was made, and it separated two failures that I had until now considered one.
 
@@ -4556,7 +4556,7 @@ The measurement on the same 21 contexts as in the morning:
 | smallest differences | 0.0078125 (grid 2^-7) | 8.6e-05; 4.2e-04 | 1.4e-04 |
 | share of multiples of 2^-7 | **100.0%** | **2.3%** | 2.5% |
 
-2.3% — the level of random coincidence. The mechanism was not merely described, but switched off.
+2.3% - the level of random coincidence. The mechanism was not merely described, but switched off.
 
 ### But this did not bring back the poem
 
@@ -4573,11 +4573,11 @@ of 12000 tokens each):
 
 ### The main conclusion: there are TWO failures, and they are independent
 
-1. **Character-by-character decay of the text** — related to the resolution
+1. **Character-by-character decay of the text** - related to the resolution
    of the logits. The fp32 head noticeably suppresses it (94.6% and 84.6% -> 1.3% and 22.0%).
    ⚠️ Three runs per configuration is an observation, not an established
    fact (see the rule on 100 runs).
-2. **Endless reasoning without an answer** — does NOT depend on either the head or
+2. **Endless reasoning without an answer** - does NOT depend on either the head or
    the random draw: the greedy run on AWQ does not finish in either configuration
    (35722 and 31216 characters). This failure is precisely what ruins the result.
 
@@ -4586,7 +4586,7 @@ finished with a poem after ~2500 tokens; on AWQ it does not finish at all.
 So the whole picture "greedy generation is always clean", built today
 mainly on GGUF, does not hold on AWQ.
 
-### What was cleared of suspicion in one day (each item — a separate run)
+### What was cleared of suspicion in one day (each item - a separate run)
 
 temperature ceiling · conversation template · min_p, top_k, top_p · the random draw itself ·
 sampling pipeline · weights in three formats · forward pass · top-20 ·
@@ -4600,13 +4600,13 @@ Neither has a ready switch.
 
 `VLLM_ROCM_HEAD_CHUNK` (default 0) and `_apply_head_fp32_chunked`. Not a cure, but
 a working switch: `HEADDT=float32` removes the grid of logits and, apparently, suppresses
-the character-by-character decay. ⚠️ Available ONLY where `lm_head` is unquantized —
+the character-by-character decay. ⚠️ Available ONLY where `lm_head` is unquantized -
 that is, on AWQ and RTN, but not on GGUF.
 
-### 28.08, evening — the breakdown depends on the UNCERTAINTY, not on the length
+### 28.08, evening - the breakdown depends on the UNCERTAINTY, not on the length
 
-The task of the day: to check the two nodes that remained unchecked — the recurrent
-state of GDN and tensor parallelism — and if not them, to search further for a correct
+The task of the day: to check the two nodes that remained unchecked - the recurrent
+state of GDN and tensor parallelism - and if not them, to search further for a correct
 poem for the test request.
 
 #### The instrument had to be reworked for the second time
@@ -4621,12 +4621,12 @@ belong to a cycle repetition of up to 16 characters in length, over 60. The impl
 
 Because of the single-indicator criterion I declared in the morning that the fp32 head weakens
 the decay (94.6% -> 1.3%). Recalculation with both numbers: those runs are indeed clean,
-but their answers are 0, 576 and 54 characters — there is no poem. The conclusion is withdrawn.
+but their answers are 0, 576 and 54 characters - there is no poem. The conclusion is withdrawn.
 
 #### The GDN state: the divergence of the engines is real, the effect is ZERO
 
 llama.cpp keeps the recurrent state in `GGML_TYPE_F32` (`llama-model.cpp:2316`),
-vLLM — in the model's type, that is, fp16 (`mamba_utils.py:103`); the cut happens at
+vLLM - in the model's type, that is, fp16 (`mamba_utils.py:103`); the cut happens at
 each step in `fused_recurrent.py:340`. The lever `--mamba-ssm-cache-dtype`
 float32` changes EXACTLY the storage precision: the fused CUDA kernel on gfx1030
 is unavailable in any case (it requires bf16 and SM80).
@@ -4657,10 +4657,10 @@ grows, because the decay `g≈0,973…0,993` makes the recursion contractive.
 
 The vLLM sampler allocates the noise `q` over the WHOLE vocabulary (248320), and after `top_k=20`
 there are exactly 20 non-zero probabilities. Had the draw given exactly zero at a cut
-position, `0/0 = NaN` would result, and `argmax` in PyTorch prefers NaN — that is,
+position, `0/0 = NaN` would result, and `argmax` in PyTorch prefers NaN - that is,
 a token rejected by all the filters would be emitted. The mechanism was reproduced on the CPU.
-But on ROCm it is absent: **5·10¹¹ noise values — not one zero, infinity or
-NaN; 2·10⁶ samples — not one outside the allowed set**.
+But on ROCm it is absent: **5·10¹¹ noise values - not one zero, infinity or
+NaN; 2·10⁶ samples - not one outside the allowed set**.
 
 #### What the analysis of the texts themselves showed
 
@@ -4703,9 +4703,9 @@ a large one in half precision loses part of the contribution.
 | 6000 | yes | **0.0761** | 0.63 | **1.80** |
 | 10000 | yes | **0.0580** | 0.31 | **2.32** |
 
-**The divergence does not grow with depth — it grows with ENTROPY.** Top-1
+**The divergence does not grow with depth - it grows with ENTROPY.** Top-1
 coincides at all eight depths, so greedy generation is always clean.
-A maximal difference of the log-probability of 0.3–0.6 nats means that the probability
+A maximal difference of the log-probability of 0.3-0.6 nats means that the probability
 of an individual token in the tail differs from llama.cpp by a factor of one and a half to two; the grid
 of fp16 (step 0.0078) is forty times finer, so the noise comes from the hidden
 state, not from the head.
@@ -4714,7 +4714,7 @@ This explains everything known without new assumptions: Ukrainian consists of hi
 positions, English is confident; long generation is more dangerous only because it
 contains more uncertain positions.
 
-### 29.08, night — the numerical hypothesis closed; the instrument measured the working part
+### 29.08, night - the numerical hypothesis closed; the instrument measured the working part
 
 #### The teacher-forcing measurement: under identical context the engines are the same
 
@@ -4728,18 +4728,18 @@ the correct token DROPPED out of the top-20: vLLM 1, llama.cpp 1
 mean difference of the log-probability of the correct token (vLLM − llama): -0.0056 nats
 ```
 
-Zero. Not "few" — zero. So there is no systematic underestimation of Ukrainian
+Zero. Not "few" - zero. So there is no systematic underestimation of Ukrainian
 tokens in vLLM, and all the numerical hypotheses of the day (fp16 grid, precision
 of activations, residual stream, GDN state) are closed together.
 
 A probe of the breakpoints themselves gave the same: the whole order of the top-set coincides,
-differences 0.01–0.2 nats. Moreover, the line break after "Pal" has −1.84 in vLLM and
+differences 0.01-0.2 nats. Moreover, the line break after "Pal" has −1.84 in vLLM and
 −1.80 in llama.cpp, that is, this is a LEGITIMATE candidate of the model itself (16%), not
 a distortion of the engine.
 
 #### The conversation template is also ruled out
 
-The sources differ (AWQ and GGUF), and the templates themselves do differ — the GGUF version
+The sources differ (AWQ and GGUF), and the templates themselves do differ - the GGUF version
 is newer, merges system messages and has the mapping `high -> xhigh`. But
 the ready request text for our call comes out BYTE FOR BYTE identical:
 399 characters, the match is verbatim.
@@ -4749,7 +4749,7 @@ the ready request text for our call comes out BYTE FOR BYTE identical:
 **All measurements of the distributions were on the PREFILL.** Each request built the KV cache in one
 pass. In production use the cache for thousands of tokens is written STEP BY STEP, and 48 of the 64 layers of this
 model have a recurrent state, which under prefill is computed by the block kernel, and under
-decode — by the step kernel.
+decode - by the step kernel.
 
 The journal of 26.08 already contains this number: the logits of the reference in one pass and step by step
 diverge by 0.017 on average and 0.219 at most, whereas in llama.cpp the same
@@ -4758,7 +4758,7 @@ of reduction.
 
 That is, the instrument measured the part of the system that is working. The test machine
 `prefill-vs-decode.py` measures the distributions themselves (not only argmax, as
-`prefill-decode.py` of 25.08 — argmax here is stable, therefore greedy generation and
+`prefill-decode.py` of 25.08 - argmax here is stable, therefore greedy generation and
 clean).
 
 ⚠️ The prefix cache in this measurement MUST be disabled, otherwise the prefill
@@ -4766,8 +4766,8 @@ will reuse blocks written by decode, and there will be no difference by construc
 
 #### Ruled out this night
 
-* llama.cpp confirmed by the honest indicator: **3/3** (letter density 69–76%,
-  median line length 18–35, zero periodicity);
+* llama.cpp confirmed by the honest indicator: **3/3** (letter density 69-76%,
+  median line length 18-35, zero periodicity);
 * vLLM over the same time: **0/15** on five configurations;
 * HIP graphs and the prefix cache together (`--enforce-eager --no-enable-prefix-caching`):
   the first run 91.9% periodicity, that is, not them.
@@ -4782,18 +4782,18 @@ the whole segment as periodic, because of which a CLEAN poem showed 100%.
 
 The final criterion (`score.py`, function `chy_dobre`) and the main rule:
 after each correction of the instrument, run it on texts with a PREVIOUSLY KNOWN
-answer — clean greedy ones against degenerate production ones.
+answer - clean greedy ones against degenerate production ones.
 
-### 29.08, toward morning — float32 throughout does not save it; the suspicion of the decode path was cleared by our own control
+### 29.08, toward morning - float32 throughout does not save it; the suspicion of the decode path was cleared by our own control
 
 #### vLLM was taught to work in float32 on this hardware
 
 Earlier it could not at all. Two corrections were needed, both under the flag
 `VLLM_ROCM_ALLOW_FP32_GDN=1`:
 
-* `flash_linear_attention/ops/chunk.py` — the prohibition `assert q.dtype !=
+* `flash_linear_attention/ops/chunk.py` - the prohibition `assert q.dtype !=
   torch.float32` was made conditional;
-* `flash_linear_attention/ops/utils.py` — **one pipeline stage instead of two**.
+* `flash_linear_attention/ops/utils.py` - **one pipeline stage instead of two**.
   In float32 the tiles double, and the two-stage pipeline requires 73728 bytes
   of shared memory against 65536 on RDNA2; the GDN kernel crashed on the very first request.
   One stage is better here anyway (journal: 12.1 ms against 20.2 on prefill).
@@ -4805,7 +4805,7 @@ The cost turned out to be small: the greedy run **147 s against 117** in half pr
 
 #### Result: 0 of 3
 
-The greedy run is clean (a poem of 2223 characters, letter density 75%). The production ones —
+The greedy run is clean (a poem of 2223 characters, letter density 75%). The production ones -
 88.3%, 63.7% and 79.3% breakdown. That is, **full precision does not save it**, and the numerical
 hypothesis in all its forms is closed.
 
@@ -4813,20 +4813,20 @@ hypothesis in all its forms is closed.
 
 The measurement showed that the same context, computed block-wise and step by step, gives
 different distributions: on Ukrainian text TV 0.0142 in the median, that is, at EVERY
-position. In float32 — 0.0136, that is, it does not depend on precision.
+position. In float32 - 0.0136, that is, it does not depend on precision.
 
-But the control on llama.cpp gave **0.0094** — the same divergence of the same
+But the control on llama.cpp gave **0.0094** - the same divergence of the same
 order. So this is a property of both engines, not a defect of vLLM, and it does not explain
 the difference between them.
 
 ⚠️ I erroneously referred here to the journal entry "llama.cpp gives exactly 0.0" of 26.08.
-That number referred to a DIFFERENT check — forced teacher-forcing on the CPU in fp32,
+That number referred to a DIFFERENT check - forced teacher-forcing on the CPU in fp32,
 without a server and without a quantized cache. The transfer to another condition was careless.
 
 #### What remains true about the method
 
 Any measurement of the distribution on a finished text measures ONLY the prefill. That is precisely why
-the teacher-forcing measurement showed zero difference between the engines — it structurally does not see
+the teacher-forcing measurement showed zero difference between the engines - it structurally does not see
 the decode path. This is a limit of the instrument, not a proof.
 
 #### State at the end of the night
@@ -4837,10 +4837,10 @@ the decode path. This is a limit of the instrument, not a proof.
   full float32);
 * the cause is NOT found; twenty-one nodes ruled out, each by its own measurement.
 
-The working recommendation is unchanged: for creative work in Ukrainian on `xhigh` —
+The working recommendation is unchanged: for creative work in Ukrainian on `xhigh` -
 the llama.cpp backends.
 
-### 29.08, morning — the CAUSE FOUND: the decode path in the GDN layers
+### 29.08, morning - the CAUSE FOUND: the decode path in the GDN layers
 
 #### The chain of reasoning that led to this
 
@@ -4867,13 +4867,13 @@ is clean only in English (3/3) and partially at `t=0,3` (2/3).
 #### The setup has been checked: the matter is not in the seeds
 
 ⚠️ The engine has `seed=0`, so after each restart the sequence of the random draw
-starts identically — and all the earlier "15 runs" were in fact THREE
+starts identically - and all the earlier "15 runs" were in fact THREE
 trajectories, repeated five times. A run with EIGHT explicit seeds:
 **0/8**. The difference is real.
 
 #### The measurement that found the cause
 
-`scratchpad/rank-decode-vs-prefill.py`: for each emitted token — its rank in the
+`scratchpad/rank-decode-vs-prefill.py`: for each emitted token - its rank in the
 distribution of DECODE against its rank in the distribution of the same context, computed by
 PREFILL.
 
@@ -4883,7 +4883,7 @@ PREFILL.
 | 13 | `tse` | 1 | −0.361 | outside 20 |
 | 58 | `pro` | 1 | **−0.015** | outside 20 |
 
-**17 positions of 160 (10.6%)** — the token was in the decode top-twenty and drops out of
+**17 positions of 160 (10.6%)** - the token was in the decode top-twenty and drops out of
 the prefill top-twenty, and these are exactly the positions where the text breaks. The token `pro` has in
 decode a probability of 98.5% and at the same time is not in the prefill top-twenty.
 
@@ -4905,22 +4905,22 @@ Gated DeltaNet layers.**
 
 #### What this explains without any new assumption
 
-* why the 23 earlier nodes turned out innocent — they were checked by prefill;
-* why greedy generation is always clean — argmax is usually the same, the harm is in the
+* why the 23 earlier nodes turned out innocent - they were checked by prefill;
+* why greedy generation is always clean - argmax is usually the same, the harm is in the
   COMPOSITION of the top-twenty;
-* why precisely Ukrainian suffers — it consists of rare subwords, where the tail decides,
+* why precisely Ukrainian suffers - it consists of rare subwords, where the tail decides,
   while the English distribution is sharp;
-* why neither the fp32 head, nor the fp32 residual, nor the full float32 helped —
+* why neither the fp32 head, nor the fp32 residual, nor the full float32 helped -
   the divergence is algorithmic, not numerical;
-* why switching the recursion kernel did not help — it is not the only difference
+* why switching the recursion kernel did not help - it is not the only difference
   of the paths (there is also the convolution: `causal_conv1d_fn` against `causal_conv1d_update`).
 
 #### What remains to be done
 
-To find in the code in what exactly the block-wise and step-wise paths compute differently — the convolution
+To find in the code in what exactly the block-wise and step-wise paths compute differently - the convolution
 or the recursion. This is already reading the code, not measuring.
 
-### 29.08, morning — recursion ruled out, suspicion of the convolution or of the state cache itself
+### 29.08, morning - recursion ruled out, suspicion of the convolution or of the state cache itself
 
 #### Correction: decode with the same kernels as prefill
 
@@ -4930,9 +4930,9 @@ GDN layers goes through the block kernel: each token is treated as a prefill of 
 
 ⚠️ Three technical obstacles along the way, all mine:
 1. **Early exit in the dispatcher.** The batched decode path
-   (`qwen_gdn_linear_attn.py:1272`) returns control BEFORE the new branch — the correction
+   (`qwen_gdn_linear_attn.py:1272`) returns control BEFORE the new branch - the correction
    silently did not act. It is bypassed with the same flag.
-2. `a_non_spec`/`b_non_spec` do NOT EXIST in the decode branch — they are created only by the branch
+2. `a_non_spec`/`b_non_spec` do NOT EXIST in the decode branch - they are created only by the branch
    of prefill; `a` and `b` are needed directly.
 3. `chunk_indices=None` forces the kernel to compute the indices on the CPU, and this
    is forbidden during HIP graph capture ("Cannot copy between CPU and CUDA
@@ -4940,7 +4940,7 @@ GDN layers goes through the block kernel: each token is treated as a prefill of 
 
 #### Result: replacing the RECURSION does not cure it
 
-The correction works — the greedy run shifted (8005/1532 characters against 11145/1157 in the base
+The correction works - the greedy run shifted (8005/1532 characters against 11145/1157 in the base
 without graphs), the batteries differ in most lines. But the breakdown remained:
 19.5% and 91.2% single-character on the first two seeds.
 
@@ -4951,9 +4951,9 @@ without graphs), the batteries differ in most lines. But the breakdown remained:
 Generation ONLY BY PREFILL is clean, replacing the recursion is not. Differences between these two
 experiments remain two:
 
-* **the convolution** — under decode `causal_conv1d_update` instead of `causal_conv1d_fn`
+* **the convolution** - under decode `causal_conv1d_update` instead of `causal_conv1d_fn`
   (the correction was added, under test);
-* **the very fact of carrying the state** — generation by prefill alone has no
+* **the very fact of carrying the state** - generation by prefill alone has no
   cached state at all, it recomputes the whole sequence each time. That is, it
   checks not "which kernel", but "cached state against recomputed".
 
@@ -4962,16 +4962,16 @@ steps), and it too would explain all the observations.
 
 ⚠️ Both reconnaissance subagents, having analysed the code, state: there are no algebraic divergences in the
 formulas (softplus with β=1 and threshold 20, factor `k_dim^-0.5`,
-L2 normalization with ε=1e-6, `beta=sigmoid(b)`, the order of the convolution window and shift —
+L2 normalization with ε=1e-6, `beta=sigmoid(b)`, the order of the convolution window and shift -
 everything matches). So the error is not in the formula, but in the implementation.
 
-#### The convolution was also ruled out — in a way worth attention
+#### The convolution was also ruled out - in a way worth attention
 
 The correction was supplemented: under decode the CONVOLUTION also goes through the block kernel
 (`causal_conv1d_fn` instead of `causal_conv1d_update`, each token as a prefill
 of length one).
 
-Result: the greedy run gave **8005/1532 characters — exactly the same**, as with
+Result: the greedy run gave **8005/1532 characters - exactly the same**, as with
 the correction of the recursion alone, and the battery repeated line by line (818/19.5%,
 558/91.2%, 118/clean…).
 
@@ -4996,12 +4996,12 @@ of the state cache is included in the graph.
 The re-check is set up: the same flag, but **without graphs** and with a greedy
 run as the control of the action.
 
-### 29.08, 11:43 — THE POEM OBTAINED from vLLM
+### 29.08, 11:43 - THE POEM OBTAINED from vLLM
 
 By a workaround (`scratchpad/prefill-only-test.py`): generation one token at a time
 per request, each time submitting the whole context. Thus the step-wise GDN kernel is not
-involved at all — the state each time is computed by the block kernel, the same as under prefill.
-The request — EXACTLY the test one, verbatim, with the system line about `xhigh`; the reasoning
+involved at all - the state each time is computed by the block kernel, the same as under prefill.
+The request - EXACTLY the test one, verbatim, with the system line about `xhigh`; the reasoning
 is skipped with an empty `<think></think>` (it is English and does not break under decode, and
 at 1.4 tokens/s it would cost hours).
 
@@ -5012,21 +5012,21 @@ Steps that lead into the unknown,
 My dreams are not about glory,
 But about justice, about light,
 So that the word is stronger than the sword,
-And the mind — the finest magical art.
+And the mind - the finest magical art.
 ```
 
 Numbers: **periodicity 0.0%, single-character 0.0%, Cyrillic 100%, median
-line length 30, letter density 76% — CLEAN by all six components**.
+line length 30, letter density 76% - CLEAN by all six components**.
 420 tokens in 443 s.
 
 #### Re-check of the GDN state type: the flag does NOT ACT
 
-`--mamba-ssm-cache-dtype float32` without graphs: the greedy run gave **11145/1157 —
+`--mamba-ssm-cache-dtype float32` without graphs: the greedy run gave **11145/1157 -
 exactly the base numbers**, the battery repeated the base. The attention block size is 1552 tokens and
 with the flag and without it, although the fp32 state would have to double the mamba page.
 
 ⚠️ So the conclusion of 28.08 "the GDN state is not to blame" is WITHDRAWN. The correct
-formulation: **the hypothesis is not tested** — both experiments were non-acting.
+formulation: **the hypothesis is not tested** - both experiments were non-acting.
 
 #### Summary of the localization
 
@@ -5040,12 +5040,12 @@ formulation: **the hypothesis is not tested** — both experiments were non-acti
 | GDN state type | **NOT TESTED** (the flag does not act) |
 | carrying of the state between steps | **remains the main suspect** |
 
-In practice: for creative work in Ukrainian — llama.cpp; for vLLM there is a workaround
+In practice: for creative work in Ukrainian - llama.cpp; for vLLM there is a workaround
 (generation by prefill alone, 1.4 tokens/s).
 
 ## TP ranks sampled different tokens: the cause of the Ukrainian breakdown (29.08)
 
-A week of search, ~25 hypotheses ruled out — and the cause turned out not to lie in the computation
+A week of search, ~25 hypotheses ruled out - and the cause turned out not to lie in the computation
 at all.
 
 **Observation.** Qwen3.5-4B (fp16, no quantization) on ONE card writes
@@ -5071,7 +5071,7 @@ half of the model's heads compute one text and the other half another; the outwa
 rank 0's output, computed from a state half of which tracked
 another sequence.
 
-**The source of the divergence — the random number generator.** With greedy sampling
+**The source of the divergence - the random number generator.** With greedy sampling
 (no random draws) 335 steps gave 0 divergences. A direct experiment
 (`scratchpad/rng-probe.py`) confirmed the mechanism:
 
@@ -5091,11 +5091,11 @@ the values matched in a row from the start for exactly 61440, and then **not one
 elements**. This is not a correlation but arithmetic. ⚠️ That is exactly why others do not see the defect:
 on a pair of IDENTICAL cards the match holds on its own.
 
-**Fix.** `VLLM_ROCM_TP_SYNC_SAMPLED` (enabled by default) — immediately after
+**Fix.** `VLLM_ROCM_TP_SYNC_SAMPLED` (enabled by default) - immediately after
 sampling `get_tp_group().broadcast(sampled_token_ids, src=0)`, that is, rank 0
 imposes its choice on everyone, as is already done for PP.
 
-**Cost — 0.4%.** A one-variable measurement on 4B, two cards, greedy generation of 300
+**Cost - 0.4%.** A one-variable measurement on 4B, two cards, greedy generation of 300
 tokens, median of three runs: without the fix 64.52 tokens/s, with it
 64.26 tokens/s; prefill throughput 2020 vs. 2021 tokens/s, that is, unchanged. One collective per
 step (~150 µs via RCCL) at a 15 ms step is indeed negligible.
@@ -5108,33 +5108,33 @@ divergences there is inevitable by construction: it only confirms that the broad
 actually runs, and says nothing about quality. The evidence of quality is THE TEXT ITSELF:
 on two cards the verses became coherent Ukrainian ("At the railway window the bells
 I did not hear, / Here there was no room left for the usual fear"), two of six seeds
-stopped on their own — whereas before the fix all six gave non-words.
+stopped on their own - whereas before the fix all six gave non-words.
 
 **27B, two cards, six seeds** (the request was given directly, with the thinking tag closed in advance,
 because the parser swallows the whole output if the reasoning block is not closed before the
 token limit): all six stopped on their own after 550-970 tokens, genuine Ukrainian
 poetry: "I had no parents who would wait for me at home, / Living in libraries, among
-fragrances and silence", "In the library — silence like a prayer, / Here it smells of old
+fragrances and silence", "In the library - silence like a prayer, / Here it smells of old
 parchment and time." The remaining flaws are purely semantic (invented names, the Russianism
 "chary"), that is, the quality of the model itself.
 
 **Control on ONE card with the fix enabled:** 45.03 tokens/s, three seeds, all three
-stopped on their own, the text is coherent — the condition `world_size > 1` indeed bypasses
+stopped on their own, the text is coherent - the condition `world_size > 1` indeed bypasses
 the single-card mode. At the same time, the gain from splitting is visible: 45.0 -> 64.3 tokens/s
 (1.43×).
 
-**What was ruled out along the way — and why it stayed silent.**
+**What was ruled out along the way - and why it stayed silent.**
 
 * **Precision.** Full `float32` on two cards breaks in the same way
   ("Zalyshyvv(u) v_s_m_u_l_", then "_v_a_v_a_"). The divergence is discrete.
 * **The exchange kernel through host memory.** It is enabled only for fp16 and
   tensors of up to 262144 elements, that is, EXACTLY at the decode step (1×2560) and not at
-  prefill (millions of elements) — a perfect match with the breakdown conditions. And yet
+  prefill (millions of elements) - a perfect match with the breakdown conditions. And yet
   it is innocent: in the `float32` run it does not work at all, and the text is corrupted.
   ⚠️ A good match of conditions is not proof.
 * **The computation as such.** Layer-by-layer comparison of the hidden state (one card
   vs. two, first decode step, `VLLM_ROCM_TRACE_LAYERS`) gives a difference
-  1e-4…8e-4 — one or two lowest-order bits of fp16; none of the 32 layers stands out,
+  1e-4…8e-4 - one or two lowest-order bits of fp16; none of the 32 layers stands out,
   and it does not grow over eight steps. Each rank computes CORRECTLY, but its OWN text.
 
 **A methodological error to avoid from now on.** Six causes were "ruled out"
@@ -5197,16 +5197,16 @@ should: the Hadamard transform stayed in place. That is, int4 is now faster than
 long prefill with a cache half the size.
 
 **On quality.** The perplexity difference of 0.0047 is smaller than the scatter between two runs
-of ONE configuration (5.9457 today vs. 5.9538 yesterday — 0.0081; the runs
+of ONE configuration (5.9457 today vs. 5.9538 yesterday - 0.0081; the runs
 differ only by a random marker at the start of the prompt). That is, the change is below the
 resolution of the instrument.
 
-**A control that the flag really takes effect** — not a report and not a speed figure, but the
+**A control that the flag really takes effect** - not a report and not a speed figure, but the
 machine code of the most recent kernel:
 
 ```
-FP16_DOT=1 →  v_dot2c_f32_f16=512…1024   v_fmac_f32=40…106
-FP16_DOT=0 →  v_dot2c_f32_f16=0          v_fmac_f32=1030…2118
+FP16_DOT=1 ->  v_dot2c_f32_f16=512…1024   v_fmac_f32=40…106
+FP16_DOT=0 ->  v_dot2c_f32_f16=0          v_fmac_f32=1030…2118
 ```
 
 and the numbers at `FP16_DOT=0` reproduce yesterday's to a tenth (533.9 vs.
@@ -5215,7 +5215,7 @@ and the numbers at `FP16_DOT=0` reproduce yesterday's to a tenth (533.9 vs.
 ### ⚠️ Two instruments that lied along the way
 
 **`find -newermt "-30 minutes"` silently matches NOTHING.** GNU find does not
-understand the relative form in this parameter and does not complain — it simply returns
+understand the relative form in this parameter and does not complain - it simply returns
 nothing. The check "whether the kernel was recompiled" through it always said
 "no". Only absolute time (`-newermt "2026-08-30 03:30"`) or sorting by
 `-printf "%T@"`.
@@ -5229,14 +5229,14 @@ The conclusion happened to be correct, but the proof was invalid.
 
 ### What follows for W4A8
 
-Triton on gfx1030 **can** do integer products — verified by compiling
+Triton on gfx1030 **can** do integer products - verified by compiling
 `tl.dot(int8, int8, out_dtype=tl.int32)` with an explicit target `GPUTarget("hip",
 "gfx1030", 32)`:
 
 | `tl.dot` | instruction | instruction count for the same task |
 |---|---|---:|
-| `int8 × int8 → int32` | `v_dot4c_i32_i8` | 64 |
-| `fp16 × fp16 → fp32` | `v_dot2c_f32_f16` | 128 |
+| `int8 × int8 -> int32` | `v_dot4c_i32_i8` | 64 |
+| `fp16 × fp16 -> fp32` | `v_dot2c_f32_f16` | 128 |
 
 That is, half as many instructions as in the current fp16, and four times fewer than
 in fp32. No assembler patching is needed.
@@ -5252,14 +5252,14 @@ For the W4A4 path there is no route through Triton: a four-bit type does not exi
 ## W4A8: queries in eight bits, keys in four (30.08)
 
 **The idea.** After moving the int4 loop to fp16 (see the previous entry)
-the quadratic term of prefill time fell to 1.608·10⁻⁸ — already better than int8, but
+the quadratic term of prefill time fell to 1.608·10⁻⁸ - already better than int8, but
 gfx1030 has one more reserve: `v_dot4c_i32_i8` performs FOUR multiplications with
 accumulation per clock per lane versus two in `v_dot2c_f32_f16`. To get there,
 both factors must be integers: the keys are already four-bit,
 so only the queries remained to be quantized.
 
 **Why eight bits for the queries.** The keys are stored with an error of about
-3% per element (four bits), the queries in int8 — about 0.45%. That is, the error
+3% per element (four bits), the queries in int8 - about 0.45%. That is, the error
 of the queries is six times smaller than the existing one, and the total error of the score grows by only
 one and a half percent of its own value. The quantization is symmetric, without a zero point:
 after the Hadamard transform the distribution of Q is almost Gaussian and centered.
@@ -5281,8 +5281,8 @@ The flag `VLLM_ROCM_INT4_W4A8`, enabled by default.
 **Machine code** (the most recent kernel, two cards, 9B):
 
 ```
-W4A8=1 →  v_dot4c_i32_i8=256   v_dot2c_f32_f16=512   (Q·K in integers, P·V in fp16)
-W4A8=0 →  v_dot4c_i32_i8=0     v_dot2c_f32_f16=1024  (both in fp16)
+W4A8=1 ->  v_dot4c_i32_i8=256   v_dot2c_f32_f16=512   (Q·K in integers, P·V in fp16)
+W4A8=0 ->  v_dot4c_i32_i8=0     v_dot2c_f32_f16=1024  (both in fp16)
 ```
 
 **Measurement, two cards, 9B q4, same test machine:**
@@ -5301,12 +5301,12 @@ The control `W4A8=0` reproduced the morning measurement to the fourth significan
 (b = 1.608·10⁻⁸ both times), so the test machine can be trusted.
 
 In total, from the initial state: the quadratic term is **three and a third times smaller**,
-prefill on 74 thousand tokens is **more than twice as fast** (332 → 712 tokens/s).
-For comparison, the int8 cache gives 517 tokens/s at the same length — that is, int4
+prefill on 74 thousand tokens is **more than twice as fast** (332 -> 712 tokens/s).
+For comparison, the int8 cache gives 517 tokens/s at the same length - that is, int4
 is now faster than int8 by 38% with a cache half the size.
 
 **Quality: a paired comparison.** The first measurement gave a difference "in favor of" W4A8
-(5.9353 vs. 5.9528), which has no physical basis — so the instrument is coarser than
+(5.9353 vs. 5.9528), which has no physical basis - so the instrument is coarser than
 the effect. The cause: the marker at the start of the prompt shifts the boundaries of ALL tokens, so two
 runs with different markers measure different sequences. `--seed` was added, and
 the comparison was repeated on IDENTICAL texts:
@@ -5321,7 +5321,7 @@ The mean −0.013 with an error of ±0.013 and a non-constant sign: zero within
 the resolution. That is, eight bits for the queries do not cost quality.
 
 **What remains expensive.** The linear term did not shift at all (7.05·10⁻⁴ versus
-7.12·10⁻⁴ in the control) — this is the Hadamard transform on Q and on the output, plus
+7.12·10⁻⁴ in the control) - this is the Hadamard transform on Q and on the output, plus
 the quantized cache write. On long prefill its share is now larger than
 half, and at decode with a short context it determines everything: 68.4 versus
 77.7 tokens/s for int8. The next target is precisely this one.
@@ -5330,7 +5330,7 @@ half, and at decode with a short context it determines everything: 68.4 versus
 is available only through inline assembly. But the QUESTION OF QUALITY can be
 answered without any assembler: quantize the queries to 16 levels, and compute
 with the same integer product as int8. The speed will not change in the process, but
-it will become visible whether a model with four-bit queries survives at all — and only in
+it will become visible whether a model with four-bit queries survives at all - and only in
 the case of success should one take up the assembler.
 
 ## W4A4: a quality probe without any assembler (30.08)
@@ -5339,11 +5339,11 @@ the case of success should one take up the assembler.
 is available only through inline assembly. But the question "whether a model with
 four-bit queries survives" does not depend on the assembler: it is enough to quantize the queries to
 16 levels, and to store and multiply them by the same integer path as int8.
-The speed does not change BY CONSTRUCTION — the kernel does not know the bit width —
+The speed does not change BY CONSTRUCTION - the kernel does not know the bit width -
 but exactly the loss a genuine W4A4 would cause becomes visible.
 
 Implemented via the variable `VLLM_ROCM_INT4_QBITS` (default 8). Symmetric quantization,
-`q_scale = max|q| / (2^(bits−1) − 1)`. Measured at 8, 6 and 4 bits: six —
+`q_scale = max|q| / (2^(bits−1) − 1)`. Measured at 8, 6 and 4 bits: six -
 so that it is visible where exactly the breakdown occurs, and not merely that it exists.
 
 **Perplexity, paired comparison on identical texts:**
@@ -5357,21 +5357,21 @@ so that it is visible where exactly the breakdown occurs, and not merely that it
 
 Differences against eight bits:
 
-* **six bits**: +0.0015, −0.0092, −0.0132 — the sign is not constant, that is, zero;
-* **four bits**: +0.0228, +0.0065, +0.0460 — **all three positive**, mean
+* **six bits**: +0.0015, −0.0092, −0.0132 - the sign is not constant, that is, zero;
+* **four bits**: +0.0228, +0.0065, +0.0460 - **all three positive**, mean
   +0.0251, that is, **+0.42%**.
 
 Three identical signs are not evidence at a statistical significance level, but against the sign inconsistency in
 all previous comparisons (fp16 versus fp32, W4A8 versus fp16, six bits
 versus eight) the contrast is obvious: here the effect is visible for the first time.
 
-The magnitude is indicative: +0.42% — exactly the same order of magnitude as the whole loss from
+The magnitude is indicative: +0.42% - exactly the same order of magnitude as the whole loss from
 four-bit KEYS (+0.48% versus the fp16 cache). That is, four-bit queries
 DOUBLE the total quantization error.
 
 **Texts.** Four samples per bit width were read (a poem and an explanation,
 greedily and at temperature 0.7). The greedy texts are clean at all three
-bit widths — coherent Ukrainian, correct physics. The samples at 0.7 are too
+bit widths - coherent Ukrainian, correct physics. The samples at 0.7 are too
 unstable to rank them by: the 8-bit run produced "Zalymala meni
 doshka" and "terp'ia", the 4-bit run a merger "ya iRon Weasley". That is, READING here
 does not distinguish the three variants, and the only reliable signal came from perplexity.
@@ -5379,7 +5379,7 @@ does not distinguish the three variants, and the only reliable signal came from 
 **Conclusion: W4A4 is not worth the effort.** The price is a doubling of the quantization error.
 The gain is an upper bound: in the current W4A8 kernel, a tile accounts for 256
 `v_dot4c_i32_i8` (product Q·K) and 512 `v_dot2c_f32_f16` (product P·V). Four
-bits would halve the first, that is, 128 + 512 = 640 versus 768 — 17% fewer
+bits would halve the first, that is, 128 + 512 = 640 versus 768 - 17% fewer
 arithmetic instructions, while end to end at most a few percent. For this
 one would have to write the kernel with inline assembly and live with a doubled error.
 
@@ -5388,7 +5388,7 @@ of the arithmetic in a tile is now NOT Q·K but P·V: 512 instructions out of 76
 with integers is hindered by the fact that the scale of the values is set per COLUMN, that is,
 along the reduction axis. A workaround is known (quantize the values per channel, as
 QServe does), but this is a change of the cache format, and according to the KVQuant table per-channel
-quantization helps keys, not values. The second target, cheaper and more certain, —
+quantization helps keys, not values. The second target, cheaper and more certain, -
 the Hadamard transform: it holds the entire linear term (7.05·10⁻⁴) and fully
 determines decode at a short context.
 
@@ -5420,7 +5420,7 @@ The algebra was checked on the CPU and matches **bitwise**: the forward
 the round trip restores the input with an accuracy of 2.6·10⁻⁶.
 
 Flags: `VLLM_ROCM_INT4_RHT_FUSED` (enabled by default) and
-`VLLM_ROCM_INT4_RHT` — a switch for the measurement.
+`VLLM_ROCM_INT4_RHT` - a switch for the measurement.
 
 **Measurement, 9B, two cards, W4A8:**
 
@@ -5431,18 +5431,18 @@ Flags: `VLLM_ROCM_INT4_RHT_FUSED` (enabled by default) and
 | decode, empty context | 68.37 | **70.44** | 72.92 | 77.73 |
 | decode, context 37 thousand | 55.38 | **56.78** | 58.17 | 57.16 |
 
-**Main point: the Hadamard transform is not visible at all in prefill.** With it and without it — 713.6
+**Main point: the Hadamard transform is not visible at all in prefill.** With it and without it - 713.6
 versus 714.8 tokens/s, that is, the entire cost of the transform on a long prompt is less than
 half a percent. The linear term with the transform disabled is the same (6.972·10⁻⁴
 versus 6.910·10⁻⁴). Hence the 19% excess over int8 is NOT held by the Hadamard transform.
 
 At decode it is visible: 6.2% at an empty context and 4.8% at 37 thousand.
-The nature is different — not memory bandwidth but kernel launches: each decode step accounts for one
+The nature is different - not memory bandwidth but kernel launches: each decode step accounts for one
 token, so everything comes down to overhead. The fusion removes two or three
 launches out of four and returns exactly half: +3.0% and +2.5%. At a context
 of 37 thousand int4 has now caught up with int8 (56.78 versus 57.16).
 
-**Check that the switch works** — without it, "the speed did not change" would mean nothing
+**Check that the switch works** - without it, "the speed did not change" would mean nothing
 because a flag that stays silent would look exactly the same. Without the Hadamard transform
 perplexity **17.40 versus 5.96**, that is, almost three times worse, and the text shows the classic
 looping ("it smells of old books / it smells of antique volumes / like
@@ -5451,7 +5451,7 @@ an antique book"). The transform was indeed switched off.
 In passing, this also gives a measure of its usefulness: on this model it saves not "+5%"
 perplexity of naive int4" from the KVQuant table, but an almost threefold breakdown. The cause
 is obvious: head_size=256 and asymmetric quantization per (token, head) without
-any outlier handling — exactly the case where the rotation decides everything.
+any outlier handling - exactly the case where the rotation decides everything.
 
 **Quality of the fused variant** (the same three seeds as in W4A8): 5.9630,
 5.9737, 5.9622 versus 5.9616, 5.9668, 5.9618. The difference is +0.05%, that is, noise:
@@ -5461,32 +5461,32 @@ was the doubled memory volume on each pass.
 ### Where the linear term really is
 
 At 74 thousand tokens, the time is now divided almost equally: the linear part 51.7 s,
-the quadratic part 51.9 s. In int8 the linear part would be 42.9 s, that is, the int4 excess —
+the quadratic part 51.9 s. In int8 the linear part would be 42.9 s, that is, the int4 excess -
 8.8 s out of 104, or 8.5% of all time. Candidates, excluding the Hadamard transform:
 
-* the int4 cache-write kernel — an asymmetric search for the minimum and maximum,
+* the int4 cache-write kernel - an asymmetric search for the minimum and maximum,
   steganography of the zero point in the mantissa of the scale, nibble packing (versus
   the simpler symmetric int8 kernel);
-* the prologue of the attention kernel for each query block — TWO loads of Q with stride 2
+* the prologue of the attention kernel for each query block - TWO loads of Q with stride 2
   (even and odd streams) instead of one contiguous load, the reduction `Q_sum`,
   and a split accumulator with two stores in the epilogue.
 
 ### The next step, which hits both terms at once
 
 `BLOCK_M = 32`. This doubles `BLOCK_Q` (for 9B from 4 to 8), that is, **halves
-the number of query blocks** — and with it the prologue for each block
+the number of query blocks** - and with it the prologue for each block
 (the linear term), and the multiplicity of cache re-reads (the quadratic term). The calculation
 of local memory is already done: 48 KiB of 64 at `head_size=256` and a tile of 32,
 does not affect correctness (masking, softmax, and the store proceed in order).
-The risk is register pressure: an estimate of 140–190 VGPR out of 256, that is, one wavefront per
+The risk is register pressure: an estimate of 140-190 VGPR out of 256, that is, one wavefront per
 SIMD instead of two.
 
-## BLOCK_M: a larger query block — for prefill only (30.08)
+## BLOCK_M: a larger query block - for prefill only (30.08)
 
 **The idea.** One workgroup of the attention kernel processes `BLOCK_Q = BLOCK_M /
 `num_queries_per_kv` query tokens, and it must read the whole earlier
 prefix. With the default `BLOCK_M = 16` this is 4 tokens (9B) or 2 (27B). Doubling
-should hit both terms of time: half as many blocks — half the prologue
+should hit both terms of time: half as many blocks - half the prologue
 and half the multiplicity of cache re-reads.
 
 Implemented via the variable `VLLM_ROCM_ATTN_BLOCK_M` (0 = default). An override fails
@@ -5503,12 +5503,12 @@ loudly if the value is not a power of two or is smaller than `num_queries_per_kv
 
 Two conclusions, both unexpected.
 
-**First: on decode the larger block harms, and badly** — −9.8% for int4 and −30%
+**First: on decode the larger block harms, and badly** - −9.8% for int4 and −30%
 for int8. The cause is simple: at decode the query has ONE token, the extra rows of the block
 are masked anyway, and the register pressure is the same.
 
 **Second: on prefill only int4 gains** (+3.4%), while int8 gains nothing
-(535.6 versus 534.8). That is, the re-reading of the cache is not the bottleneck — it is
+(535.6 versus 534.8). That is, the re-reading of the cache is not the bottleneck - it is
 absorbed by the Infinity Cache of 128 MiB; what helps is the lighter prologue, and the heavy
 prologue belongs precisely to the int4 kernel (two loads of Q with stride 2, `Q_sum`,
 the split accumulator).
@@ -5531,7 +5531,7 @@ The split variant is better than both uniform ones **in all four numbers**.
 Prefill +5.8% versus the control, decode lost nothing.
 
 Perplexity at `BLOCK_M = 32` (three seeds): 5.9462, 5.9700, 5.9610 versus
-5.9630, 5.9737, 5.9622 — noise, as it should be: the block size does not change the
+5.9630, 5.9737, 5.9622 - noise, as it should be: the block size does not change the
 mathematics, only the partitioning into workgroups.
 
 ### Summary of the day: int4 KV on 9B
@@ -5554,9 +5554,9 @@ The full analysis is in `docs/pipeline-int4-w4a8.md`; here only what changes
 the picture of how it works.
 
 **The two parts of a decode step run into DIFFERENT limits.** Per step the model reads
-5.383 GB of weights in 12.5 ms — that is 431 GB/s, that is, **84% of the 512 peak**. The linear
+5.383 GB of weights in 12.5 ms - that is 431 GB/s, that is, **84% of the 512 peak**. The linear
 layers on decode have nothing to speed them up with. The attention kernel reads 268 MB in 8.9 ms, that is,
-**30 GB/s — 5.9% of the peak**. The entire speed margin of decode lies precisely there.
+**30 GB/s - 5.9% of the peak**. The entire speed margin of decode lies precisely there.
 On prefill the picture is reversed: linear layers 60% of the time, attention 29%, GDN 7%.
 
 **The most expensive stage inside the kernel is not multiplication but nibble unpacking:**
@@ -5565,14 +5565,14 @@ the zero point of V (4.9% and 9.6%).
 
 **The kernels sit at the ceiling of 256 vector registers** and spill them to memory
 (380 registers in the prefill kernel, 47 in the decode kernel). The proof that the limit is precisely
-register-bound, not compute-bound: the marginal cost of an ADDED pair of multiplications on prefill
-— 57% for Q·K and 50% for P·V, together more than the whole kernel. An eighth warp does not
+register-bound, not compute-bound: the marginal cost of an ADDED pair of multiplications on prefill -
+57% for Q·K and 50% for P·V, together more than the whole kernel. An eighth warp does not
 help: it is worse everywhere (+9.7% on prefill, +48% on decode).
 
 **Two one-line changes worth making:**
 
 * a key tile of 16 instead of 32 on prefill: −7.4% at 4096, −7.9% at 8192,
-  **−9.0% at 16384** — the gain grows with the prompt length;
+  **−9.0% at 16384** - the gain grows with the prompt length;
 * `BLOCK_M` = the number of query heads per KV head, when the query has one token: at
   BLOCK_M=16 and eight heads half of the block's rows are masked and counted
   for nothing. The output matches bitwise, the time falls by 18.9% at a context
@@ -5586,13 +5586,13 @@ quantization types, each layer call copies the weight slice via `.contiguous()`.
 On the 9B test machine this is 8 copies of ~40 MB per pass, 1.33 ms per decode step (6%).
 In `Qwen3.8-27B-UD-Q4_K_XL.gguf` **all 17 of 17** layers have different types with
 separate q/k/v: 835 MB per pass, 417 MB per card at TP=2, that is,
-**≈1.85 ms per step** — 6% of the measured 29.8 ms. The weights do not change, so
+**≈1.85 ms per step** - 6% of the measured 29.8 ms. The weights do not change, so
 it is enough to store contiguous shards at load time.
 ⚠️ At first I wrote that this does not concern the production model, "because it is AWQ there". This
 is false: the unit serves GGUF, while the fork's own path `rdna_hybrid_w4a16.py`
 serves AWQ and GPTQ, not GGUF.
 
-**Refuted:** the claim in the journal about "~1650 small GDN kernels per step" —
+**Refuted:** the claim in the journal about "~1650 small GDN kernels per step" -
 in fact 72 launches and 0.51 ms (1.9% of the step); the benefit of the contiguous layout
 of nibbles (4% on prefill, 0.5% on decode instead of the expected); the need to change
 the rule for choosing the number of softmax segments (256 is best both at 4 and at 2 heads
@@ -5603,11 +5603,11 @@ KV, checked up to 131072).
 Details and tables are in `docs/pipeline-int4-w4a8.md`, §8. The main points are here.
 
 **P·V in integers gave what everything was done for: end-to-end prefill on
-74 thousand tokens 731.2 → 878.9 tokens/s (+20.2%), at 37 thousand +12.9%.**
-The quadratic term of time fell by a third — that is, exactly by the share of attention.
+74 thousand tokens 731.2 -> 878.9 tokens/s (+20.2%), at 37 thousand +12.9%.**
+The quadratic term of time fell by a third - that is, exactly by the share of attention.
 Perplexity with paired seeds did not worsen. And this came out **cheaper than planned**:
-per-channel quantization of V with a cache growth of 6–20% was planned, whereas
-it is enough to quantize P per row — the cache format does not change at all.
+per-channel quantization of V with a cache growth of 6-20% was planned, whereas
+it is enough to quantize P per row - the cache format does not change at all.
 
 **The most expensive error of the session was the instrument, not the code.** The A/B test machine did not set
 the flag of the new fix explicitly, but took its default value. Because of this, the "new
@@ -5618,7 +5618,7 @@ The rule: **in the instrument set every flag must be set explicitly in both
 states**; there are no default values.
 
 **A speed-up that slows things down.** Skipping the mask computation for tiles inside
-of the causal triangle — it looked like a clean gain, but it costs +4.9% on its own
+of the causal triangle - it looked like a clean gain, but it costs +4.9% on its own
 and +56% over P·V in int8. The mechanism is not clarified: from the ISA dump both
 builds have the same 256 VGPRs, nearly the same number of spill slots (298 versus
 300) and a loop body of 3497 versus 3503 instructions of the same composition. Disabled
@@ -5627,7 +5627,7 @@ by default (`VLLM_ROCM_INT4_EDGE_MASK=0`).
 **The item "multiplication straight from nibbles" is closed by measurement.** The instruction
 `v_dot8_i32_i4` exists, the math is exact, but the gain is zero: the 4-bit variant (without
 unpacking at all!) gives −0.8% versus the current kernel with unpacking, and
-the 8-bit one — +50.7%. The cost comes not from the instruction but from the recomposition of the factors:
+the 8-bit one - +50.7%. The cost comes not from the instruction but from the recomposition of the factors:
 `tl.inline_asm_elementwise` requires both arguments in the form of the result, so
 each step over channels builds them anew, whereas `tl.dot` rearranges once
 per tile. Within Triton this is a dead end.
@@ -5636,33 +5636,33 @@ per tile. Within Triton this is a dead end.
 is switched on (8 layers, 24 shards, 99 MiB per rank), but end to end it is +0.9…+1.0%
 of decode and nothing on prefill. The estimate by the sum of the profile rows was inflated
 at least threefold. And the price turned out to be real: in 27B there are 17 mixed layers, and
-the service ran short of memory for KV — "2.69 GiB needed, available 1.89 GiB",
+the service ran short of memory for KV - "2.69 GiB needed, available 1.89 GiB",
 **five failed launches of the production server in a row**. Disabled by default.
 ⚠️ The lesson is broader than this case: a fix that adds memory must be checked on
 the production configuration with its window, and not only on the 9B test machine with a window of 98304.
 Two traps that cost empty runs:
-* **do not free `qweight`** — it is a module parameter: torch.compile keeps it as an input
+* **do not free `qweight`** - it is a module parameter: torch.compile keeps it as an input
   of the graph with a hard-coded shape, and the graph cache key does not account for the flag;
   the graph of the previous branch crashes the server at start with
   `wrong number of dimensions1 for op: input`. Comparing branches requires
   wiping `~/.cache/vllm/torch_compile_cache` before each one;
-* **the plugin's logger was invisible** — vLLM configures handlers only for the
+* **the plugin's logger was invisible** - vLLM configures handlers only for the
   `vllm.*` tree, so `init_logger("vllm_gguf_plugin...")` writes nowhere. Two
   diagnostic runs because of this showed "is never switched on even once".
 
-**Fusing RMSNorm is not needed — it was a profiling artifact.** The profile
+**Fusing RMSNorm is not needed - it was a profiling artifact.** The profile
 is taken with `enforce_eager=True` (otherwise decode runs as a captured graph and
 the profiler sees a single call), and that is exactly where the normalization decomposes into
 `aten::mean/pow/rsqrt/mul/add`. The server has `VLLM_COMPILE` enabled, and inductor
 fuses them itself: of 802 generated code files, 362 contain `rsqrt`, and in 352
-of them the same kernel contains a reduction — names like
+of them the same kernel contains a reduction - names like
 `triton_red_fused__to_copy_add_fused_add_rms_norm_1`. The broader conclusion: measurements
 under `enforce_eager` are valid for kernels, but false for everything that inductor
 fuses.
 
 ⚠️ **The production service is almost not affected by this.** It runs on
 `int8_per_token_head`, and that one goes through a unified kernel, not the packed int4. Of
-all that is listed, only the cache of shards affects it. The next natural step —
+all that is listed, only the cache of shards affects it. The next natural step -
 moving P·V to int8 in the unified kernel: V there is also an integer.
 
 ## Integer P·V for the production kernel: prefill 27B +31% (31.08)
@@ -5670,19 +5670,19 @@ moving P·V to int8 in the unified kernel: V there is also an integer.
 A code review found in the unified kernel (`triton_unified_attention.py`, cache
 `int8_per_token_head`) the same unused opportunity that was closed in the morning in
 the packed int4: the values sit in the cache as **integers**, but `_cast_kv_tile`
-converts them to fp16, and the P·V product runs in floating point. Here it is even simpler —
+converts them to fp16, and the P·V product runs in floating point. Here it is even simpler -
 the quantization is symmetric (scale `max|x|/127`, no zero point), so no corrections
 are needed at all.
 
 **Production Qwen3.8-27B, window 163840, both branches in one run:** prefill on
-74 thousand tokens 162.4 → 212.7 tokens/s (+31.0%), at 37 thousand +21.7%;
-the quadratic term of time −35.8%; by fit at the working window 90 → 127 tokens/s
+74 thousand tokens 162.4 -> 212.7 tokens/s (+31.0%), at 37 thousand +21.7%;
+the quadratic term of time −35.8%; by fit at the working window 90 -> 127 tokens/s
 (+41%). Decode barely changed (+2.9%). The share of attention at the window 163840 fell from
 81.9% to 74.1%.
 
-⚠️ **At first I also attributed to the fix a growth of the KV cache by 15.8%** (175 542 →
+⚠️ **At first I also attributed to the fix a growth of the KV cache by 15.8%** (175 542 ->
 203 337 tokens). This turned out to be an artifact: four runs showed that
-the number is bimodal and does not depend on the flags — the memory measurement in vLLM
+the number is bimodal and does not depend on the flags - the memory measurement in vLLM
 takes the peak consumption of the trial run, and it wanders between two values.
 The cache is actually enlarged only by the switch to the int4 format.
 
@@ -5691,13 +5691,13 @@ of 0.018. The flag `VLLM_ROCM_INT8_PV_INT8`, default 1 (prefill only; on decode
 there is no gain, as in the packed kernel).
 
 ⚠️ The rule that follows: **look for `.to(V.dtype)` or `.to(Q.dtype)`
-before `tl.dot`** — this is exactly the place where integers are needlessly converted to floating point.
+before `tl.dot`** - this is exactly the place where integers are needlessly converted to floating point.
 The next step of the same idea is Q·K, where the keys are also integers.
 
-## 01.09 — "previously it was 34 tokens/s": the culprit is neither the window nor the configuration, but the WEIGHT FILE
+## 01.09 - "previously it was 34 tokens/s": the culprit is neither the window nor the configuration, but the WEIGHT FILE
 
-The question: decode of the production 27B fell from 33.8–34.5 (August) to 25.5, and prefill on
-short prompts — from ~520 to ~435. Suspicion fell on the window (32768 -> 163840),
+The question: decode of the production 27B fell from 33.8-34.5 (August) to 25.5, and prefill on
+short prompts - from ~520 to ~435. Suspicion fell on the window (32768 -> 163840),
 since it is the most visible configuration change.
 
 **The experiment.** Three configurations of ONE binary, one test machine (`kv9b.py`), one
@@ -5713,7 +5713,7 @@ day, all flags set explicitly in each branch:
 | KV cache | 324 949 | 324 949 | 175 542 |
 
 Branch A reproduced yesterday's numbers to a tenth (435.2 versus 434.8;
-decode 25.46 versus 25.47) — the test machine is stable from day to day.
+decode 25.46 versus 25.47) - the test machine is stable from day to day.
 
 **The window is irrelevant.** A fivefold reduction changed nothing on prefill, and on
 decode gave 0.5% in the REVERSE direction. The KV cache is identical in both branches: it
@@ -5721,7 +5721,7 @@ is limited by memory, not by the window.
 
 ⚠️ At the same time, another suspect was ruled out without spending a measurement: with chunked prefill
 `max_num_batched_tokens` does NOT depend on `max_model_len`
-(`arg_utils.py:2803` takes it from `get_batch_defaults`; the branch with `max_model_len` —
+(`arg_utils.py:2803` takes it from `get_batch_defaults`; the branch with `max_model_len` -
 only for NON-chunked prefill). Hence the window could not have acted through the chunk size.
 
 **The August configuration as a whole (branch C) does not reproduce the August numbers:**
@@ -5735,13 +5735,13 @@ only for NON-chunked prefill). Hence the window could not have acted through the
 ```
 
 The selector `~/models/current-model.env` (read by `run-vllm-qwen.sh:12`)
-was left over from the experiments of 26–27.08 and points to UD-Q4_K_XL. The journal shows
-`model='~/models/Qwen3.8-27B-AWQ'` — but this is the source of the CONFIG and
+was left over from the experiments of 26-27.08 and points to UD-Q4_K_XL. The journal shows
+`model='~/models/Qwen3.8-27B-AWQ'` - but this is the source of the CONFIG and
 tokenizer, while the weights are taken from `model_weights`. Because of this, the launch line of
 27.08 was read as "production AWQ", although the weights were already different.
 
 **This is exactly the price we ourselves measured on 27.08** (section "Honest A/B
-speed"): UD costs 15–27% of prefill and 20–25% of decode. The comparison agrees:
+speed"): UD costs 15-27% of prefill and 20-25% of decode. The comparison agrees:
 
 | | AWQ (27.08) | UD (27.08) | UD today |
 |---|---:|---:|---:|
@@ -5754,14 +5754,14 @@ even slightly RAISED it (at 20 thousand: 325.7 -> 390.6).
 
 ⚠️ **Consequence for the previous entries.** All of yesterday's table of KV formats
 (int8 fp16 / int8+P·V / int8+P·V+Q·K / int4+W4A8) was measured on UD. The conclusions about
-the FORMATS do not depend on the weights and remain valid, but the absolute numbers —
-434.8 / 336.9 / 273.4 and the cache 379 562 — these are UD numbers, not AWQ.
+the FORMATS do not depend on the weights and remain valid, but the absolute numbers -
+434.8 / 336.9 / 273.4 and the cache 379 562 - these are UD numbers, not AWQ.
 
-⚠️ **And the main point.** Already on 27.08 this same journal recorded: "UD costs 20–25%
+⚠️ **And the main point.** Already on 27.08 this same journal recorded: "UD costs 20-25%
 of throughput and gives nothing measurable in return. There is no ground for making it the production
 one" (100 runs per sample, median non-canonicality 1.42 versus
 1.94, p=0.2541). That is, the production service has been running for five days on weights that we
-ourselves recognized as worse — simply because of the unchanged line in the selector.
+ourselves recognized as worse - simply because of the unchanged line in the selector.
 
 ### Honest A/B of the weights on the current binary: AWQ versus UD
 
@@ -5799,10 +5799,10 @@ kernels), only the linear term should differ; hence the expectation of ~553 toke
 
 That is, **all our work on attention transfers to AWQ entirely** (`b` is the
 same), and instead the linear term returns, which on the GGUF path cost
-a quarter. This is not "either–or": AWQ gives both.
+a quarter. This is not "either-or": AWQ gives both.
 
 For comparison with August: then AWQ had `a`=1.763e-03 and `b`=4.215e-08. The linear
-term even improved slightly, the quadratic one — by a factor of 2.26.
+term even improved slightly, the quadratic one - by a factor of 2.26.
 
 ⚠️ **CORRECTION to what was written above on the same day.** I wrote that "our
 W4A16/W4A8 kernels do not work on AWQ, there the native path is compressed-tensors". This
@@ -5812,7 +5812,7 @@ is false twice over, and it is checked by one line of the server log:
 Using RDNAHybridW4A16LinearKernel for CompressedTensorsWNA16
 ```
 
-* **The AWQ linear layers are served by OUR kernel** —
+* **The AWQ linear layers are served by OUR kernel** -
   `vllm/model_executor/kernels/linear/mixed_precision/rdna_hybrid_w4a16.py`,
   with unpacking into a buffer and `torch.mm` on prefill (`VLLM_ROCM_W4A16_DEQ_MIN`),
   `wvSplitK_int4_g` on decode and splitting by tokens
@@ -5824,7 +5824,7 @@ Using RDNAHybridW4A16LinearKernel for CompressedTensorsWNA16
 
 Hence the +29% is not "AWQ instead of our kernels", but the difference of the weight FORMATS themselves:
 GGUF k-quants with superblocks are more expensive to unpack, plus the scattered fusion of
-`qkv`. The promised "one more layer of gain from the transfer" does not exist — there is
+`qkv`. The promised "one more layer of gain from the transfer" does not exist - there is
 nothing to transfer.
 
 ⚠️ One real limit does exist all the same: the fast prefill path requires zero points
@@ -5832,11 +5832,11 @@ nothing to transfer.
 SYMMETRIC W4A16 weights prefill stays on the fused Triton kernel, that is, twice as
 slow. The production 27B is asymmetric, so its branch is fast.
 
-## 01.09 — the 9B-AWQ test machine and the chunk size of chunked prefill
+## 01.09 - the 9B-AWQ test machine and the chunk size of chunked prefill
 
 ### Weights of the test machine: the first attempt was unsuitable
 
-Downloaded `meteorain/...INT4-asym_openr1-math` — by config everything matched the
+Downloaded `meteorain/...INT4-asym_openr1-math` - by config everything matched the
 production one (compressed-tensors, pack-quantized, 4 bits, group 128, asymmetric).
 **But I did not check the COVERAGE.** The breakdown of the file:
 
@@ -5849,7 +5849,7 @@ production one (compressed-tensors, pack-quantized, 4 bits, group 128, asymmetri
 | MTP | 0.45 |
 
 Only 128 linear layers were quantized, against 400 in the production 27B: the entire GDN block
-was left in BF16. The measurement confirmed this independently of the configuration — prefill +14%, and
+was left in BF16. The measurement confirmed this independently of the configuration - prefill +14%, and
 **decode −12%** (64.05 versus 73.08 for GGUF): three superfluous gigabytes per step.
 
 Suitable weights are `atalsharma/Qwen3.5-9B-AWQ`: asymmetric g128, `zp_dtype
@@ -5875,13 +5875,13 @@ of inductor is derived from `max_num_batched_tokens` and equals 2048
 BELOW the boundary. A second warm-up of ~4700 tokens was added.
 
 The cost of the gap is visible in the old sweep of chunk sizes: there the 8192 branch looked
-**+33%** faster than 2048 on a prompt of 1183 tokens — although both
+**+33%** faster than 2048 on a prompt of 1183 tokens - although both
 fit such a prompt in one piece and the work there is the same. After the warm-up
 at the same point the difference is **−0.2%**.
 
 ### Chunk size: +5% prefill, and a gain in the QUADRATIC term
 
-The production run uses `max_num_batched_tokens = 2048` — the lowest step
+The production run uses `max_num_batched_tokens = 2048` - the lowest step
 of `get_batch_defaults` (`arg_utils.py:2612`), which vLLM hands out to all cards
 smaller than 70 GiB, with the note "TODO: Tune the default values for other
 hardware". For RDNA2 nobody tuned it.
@@ -5901,7 +5901,7 @@ The 9B-AWQ test machine, TP=2, int4 cache, window 98304, all flags fixed:
 | KV cache | 2 037 398 | 2 010 413 | −1.3% |
 
 **Drift checked by repeating the first branch at the end** (a round-robin
-is impossible — each branch is a new server): agreement within 0.7% on prefill and
+is impossible - each branch is a new server): agreement within 0.7% on prefill and
 1% on decode, that is, +5% is a signal.
 
 ⚠️ **The mechanism is not the one I predicted.** I expected a gain in the linear term
@@ -5913,10 +5913,10 @@ preceding ones, so fewer larger chunks = fewer repeated cache reads. This is an 
 of attention, not of the weights.
 
 ⚠️ The 16384 branch crashed in the first pass with the known `hipErrorIllegalAddress`
-at startup (~50% of launches) already AFTER "Application startup complete" — at
+at startup (~50% of launches) already AFTER "Application startup complete" - at
 the very first request. This is not a property of the chunk; it was re-run separately.
 
-## 01.09 — integers in the LINEAR layers: the ladder works, the gain is small
+## 01.09 - integers in the LINEAR layers: the ladder works, the gain is small
 
 The question: is it worth moving the multiplication of linear layers from fp16 to int8 or int4,
 as we did in attention. The hardware ladder of multiplications per clock per lane is confirmed
@@ -5943,8 +5943,8 @@ The best tile is the same everywhere: 64×128×32, warps=4, one stage.
 ### Why twice the multiplications give ten percent
 
 **Not because the instruction is not used.** In the generated code
-`v_dot4c_i32_i8` — 512 instances, and it is dominant (the next by frequency
-`v_mov_b32` — 133). The ladder works.
+`v_dot4c_i32_i8` - 512 instances, and it is dominant (the next by frequency
+`v_mov_b32` - 133). The ladder works.
 
 The point is the efficiency relative to ITS OWN ceiling:
 
@@ -5954,14 +5954,14 @@ The point is the efficiency relative to ITS OWN ceiling:
 | Triton int8 | 64.5 TOPS | 21.5 | **33%** |
 
 That is, the twice-higher ceiling is eaten up by a twice-worse efficiency, and ~10% remains.
-The cause is in the dump next to it: **VGPR 246** at a ceiling of 256 — the same register limit
+The cause is in the dump next to it: **VGPR 246** at a ceiling of 256 - the same register limit
 against which the attention kernels have already run. At such occupancy there is nothing to hide
 memory latency with.
 
 ### Consequence for int4
 
 At the same efficiency of 33%, int4 (ceiling ~129 TOPS) would give ~43 TOPS, that is,
-**twice as much as the current path**. This is already worth the effort — but requires
+**twice as much as the current path**. This is already worth the effort - but requires
 two separate pieces of work: Triton has no int4 type, so the multiplication has to be written
 with inline assembly (`tl.inline_asm_elementwise` with `v_dot8_i32_i4`), and
 separately one must demonstrate the acceptability of 4-bit ACTIVATIONS (W4A4), which are much
@@ -5991,12 +5991,12 @@ The same binary, AWQ weights, window 163840, 1 stream, int4 cache; the check of
 The control branch reproduced the AWQ measurement taken two hours earlier, within
 1.5% at short lengths and 0.1% at long ones (326.1 versus 326.4).
 
-⚠️ KV cache: 415 061 versus 327 680. Attributing the whole bite of the chunk is NOT allowed —
+⚠️ KV cache: 415 061 versus 327 680. Attributing the whole bite of the chunk is NOT allowed -
 with an identical configuration we had already seen both 344 064 and 415 061
 (the bimodality of the memory measurement). The margin over the window 163840 in any
 case remains twofold.
 
-## 01.09 — the ceiling of the instructions themselves: the ladder is REAL, the bottleneck is in the kernel
+## 01.09 - the ceiling of the instructions themselves: the ladder is REAL, the bottleneck is in the kernel
 
 So far we compared the Triton int8 kernel with hipBLASLt fp16 and saw only +7…+10%.
 This did not separate two different questions: whether the ladder does not work on this chip, or whether
@@ -6004,7 +6004,7 @@ our kernel is bad. The test script `~/vllm-bench/dot-peak.hip` separates them: t
 in registers, eight independent accumulators, no memory, no tiles.
 
 ⚠️ **This is the ceiling of ONE card, and precisely the weaker one.** Both test machines (`dot-peak` and
-`dot-ladder`) run on GPU 0 — RX 6800, 30 WGP. GPU 1 is the RX 6800 XT with 36
+`dot-ladder`) run on GPU 0 - RX 6800, 30 WGP. GPU 1 is the RX 6800 XT with 36
 WGP. For planning the kernel under TP=2 this is the right choice, because the pace is set
 by the slower card, but these numbers may not be called the "ceiling of the machine".
 
@@ -6014,7 +6014,7 @@ by the slower card, but these numbers may not be called the "ceiling of the mach
 | `v_dot4_i32_i8` | 46.46 | 55.50 | **×2.00** |
 | **`v_dot8_i32_i4`** | **92.58** | **110.58** | **×3.99** |
 
-⚠️ The first run of the same test machine gave 43.29 TOPS for int8 (×1.86) — it was taken
+⚠️ The first run of the same test machine gave 43.29 TOPS for int8 (×1.86) - it was taken
 while the production server was RAISED, that is, through competition for the card. On free
 cards the ladder is exact: exactly ×2.00 and ×3.99 on both.
 
@@ -6024,7 +6024,7 @@ HIP properties is the table boost; the real one is set by `SCLK_MAX=1600` in
 Checked with `rocm-smi --showgpuclocks` during the run.
 
 Hence the peaks are computed as `lanes × operations per clock × 1.6 GHz`, and the measurement falls
-almost exactly on them — which confirms the suitability of the test machine:
+almost exactly on them - which confirms the suitability of the test machine:
 
 | | lanes | peak at 1600 MHz | measured | efficiency |
 |---|---:|---:|---:|---:|
@@ -6035,13 +6035,13 @@ almost exactly on them — which confirms the suitability of the test machine:
 | RX 6800 XT int8 | 4608 | 58.98 | 55.50 | 94.1% |
 | RX 6800 XT int4 | 4608 | 117.96 | 110.58 | 93.7% |
 
-94% on all six — the rest is eaten by the loop counter and branching.
+94% on all six - the rest is eaten by the loop counter and branching.
 
 **After replacing the thermal paste and returning to 1900 MHz** all numbers are multiplied by
 1.19: the int4 peak on the RX 6800 will become 116.7 TOPS. Prefill, which runs into
 computation, should grow by approximately the same amount.
 
-**int4 gives exactly fourfold — the ladder is real.** Hence the bottleneck lies not in
+**int4 gives exactly fourfold - the ladder is real.** Hence the bottleneck lies not in
 the architecture but in the kernel:
 
 | path (all on GPU 0) | peak at 1600 MHz | achieved | efficiency of peak |
@@ -6049,25 +6049,25 @@ the architecture but in the kernel:
 | hipBLASLt fp16 | 24.58 | 20.2 | **82%** |
 | our Triton int8 | 49.15 | 21.5 | **44%** |
 
-hipBLASLt reaches 87% of the attainable — that is why it is hard to outpace it with a kernel that is twice worse
+hipBLASLt reaches 87% of the attainable - that is why it is hard to outpace it with a kernel that is twice worse
 in efficiency. But **int4, even at the present efficiency of 44%, would give 43.3 TOPS,
 that is, 2.1× the production path.** This is no longer an estimate from the datasheet, but the product of two
 measured numbers.
 
 ⚠️ Indirectly this explains the earlier discrepancy: the August journal records that
-hipBLASLt gives 23.2 TFLOPS, while now 20.2 was measured at a ceiling of 23.21 — together this
+hipBLASLt gives 23.2 TFLOPS, while now 20.2 was measured at a ceiling of 23.21 - together this
 would give an efficiency of 99.7%, which does not happen. The simplest explanation: that measurement was taken on
 the XT, where the ceiling is 27.73, and then the efficiency is 84%, which agrees with the present 87%.
 The hypothesis is not verified.
 
 ⚠️ Correction to yesterday's estimate: I computed the ceiling from the datasheet's 60 CU and
-2.1 GHz and got 32.3 TFLOPS for fp16 and 64.5 TOPS for int8. The measured —
+2.1 GHz and got 32.3 TFLOPS for fp16 and 64.5 TOPS for int8. The measured -
 23.26 and 43.29. Hence the efficiency of hipBLASLt is actually 87%, not 63%, and of our
 int8 kernel 50%, not 33%.
 
-## 01.09 — W4A4 prototype: it works and outperforms hipBLASLt by 40%
+## 01.09 - W4A4 prototype: it works and outperforms hipBLASLt by 40%
 
-`~/vllm-bench/int4-gemm.hip` — a separate prototype, both operands are 4-bit,
+`~/vllm-bench/int4-gemm.hip` - a separate prototype, both operands are 4-bit,
 the product is computed via `__builtin_amdgcn_sdot8` (`v_dot8_i32_i4`). The operand layout
 is deliberately the same as in the AWQ production path: the weights already lie as `[N, K/8]`
 packed in groups of 8 nibbles into `int32`, i.e. **along K it is exactly what the product needs,
@@ -6075,7 +6075,7 @@ with no repacking**. Scales are handled properly: int32 is reduced
 within a group (128 values along K), then converted to float and multiplied by
 the row and group scales.
 
-Correctness is checked in the test machine itself — 12 random elements against
+Correctness is checked in the test machine itself - 12 random elements against
 a direct computation with nibble unpacking. All numbers given here were taken on
 the kernel that passes this check.
 
@@ -6084,9 +6084,9 @@ the kernel that passes this check.
 | step | TOPS | what was done |
 |---|---:|---|
 | first version | 9.63 | tile 64×64, microtile 4×4, LDS without padding |
-| +1 word of row padding in LDS | **23.13** | a row had exactly 16 words; neighboring rows were shifted by 16 of the 32 banks, so 32 lanes hit TWO banks — a 16-fold conflict |
+| +1 word of row padding in LDS | **23.13** | a row had exactly 16 words; neighboring rows were shifted by 16 of the 32 banks, so 32 lanes hit TWO banks - a 16-fold conflict |
 | several groups per load | 23.56 | half as many barriers; the gain is small, so barriers were not the bottleneck |
-| **strided microtile** | **28.38** | with a contiguous microtile, neighboring lanes read rows with a stride of 4, and banks repeat every eight — a twofold conflict remained. Neighboring lanes now take NEIGHBORING rows |
+| **strided microtile** | **28.38** | with a contiguous microtile, neighboring lanes read rows with a stride of 4, and banks repeat every eight - a twofold conflict remained. Neighboring lanes now take NEIGHBORING rows |
 
 So that is 2.9× the initial version, and both steps concern the LDS layout, not
 arithmetic.
@@ -6098,7 +6098,7 @@ arithmetic.
 | 2048×5120×17408 | 28.38 | 20.22 | **×1.40** |
 | 2048×8704×5120 | 28.52 | 19.49 | **×1.46** |
 | 512×5120×17408 | 28.23 | 19.23 | **×1.47** |
-| 8192×5120×17408 | 28.57 | — | — |
+| 8192×5120×17408 | 28.57 | - | - |
 
 Efficiency relative to the int4 peak (98.30 TOPS at 1600 MHz) is **29%**, i.e. there is still headroom
 to spare: hipBLASLt holds 82% of its own peak.
@@ -6126,7 +6126,7 @@ correctness check; only the layout and access differ.
 **What follows from this.**
 
 *Wide reads and conflict-freedom are mutually exclusive (v2, v3).* To take
-four words with one instruction, the microtile must be contiguous — and then
+four words with one instruction, the microtile must be contiguous - and then
 neighboring lanes read with a stride, and banks repeat. In v3 the
 `ds_read_b128` instructions were indeed issued (verified in the machine code), and still twice as
 slow.
@@ -6164,7 +6164,7 @@ DIAGNOSTIC without LDS: 5.710 ms, 63.93 TOPS   (versus 29.06 for the real one)
 
 So **the path through local memory costs 2.2×**, and it is that, not the multiplication,
 global memory or occupancy, that holds the kernel back. Moreover, the number of instructions
-LDS is irrelevant — v5 halved it without any effect — so it is about
+LDS is irrelevant - v5 halved it without any effect - so it is about
 the data volume or the latency.
 
 The consequence for further work: the arithmetic PER BYTE from LDS must be raised, that is,
@@ -6193,7 +6193,7 @@ Removing ALL LDS reads gives only +5%. So the crossbar is irrelevant.
 Two further probes clarified what exactly costs the time:
 
 * **not the volume of global traffic.** A 128×128 tile with a 4×4 microtile and 1024
-  threads halves the repeated reads — and gives 24.66, i.e. worse;
+  threads halves the repeated reads - and gives 24.66, i.e. worse;
 * **but the waiting.** Double-buffering of the LDS with prefetching the
   next tile into registers gave **31.37 TOPS** versus 29.07.
 
@@ -6208,14 +6208,14 @@ anyway.
 | 2048×5120×17408 | 29.07 | **31.37** | 20.22 | ×1.55 |
 | 2048×8704×5120 | 28.52 | **31.77** | 19.49 | ×1.63 |
 | 512×5120×17408 | 28.23 | **30.95** | 19.23 | ×1.61 |
-| 8192×5120×17408 | 28.57 | **31.52** | — | — |
+| 8192×5120×17408 | 28.57 | **31.52** | - | - |
 
 Correctness of each variant is checked against a direct computation (12 random
 elements) in the test machine itself.
 
 Efficiency relative to the int4 peak (98.30 TOPS at 1600 MHz) is **32%**. The next target
 follows from D1: without the fetch the same kernel gives 63.95, so the headroom is still
-about twice, and it must be sought in the path "global memory → LDS", not in
+about twice, and it must be sought in the path "global memory -> LDS", not in
 the arithmetic or the LDS reads.
 
 ### Work on the fetch: 29.1 -> 37.3 TOPS
@@ -6232,16 +6232,16 @@ the inner loop.
 | v10 | 36.64 | ONE barrier per group instead of two (with double buffering the second one is superfluous) |
 | **v11** | **37.14** | two groups per fetch |
 
-In total from the first working version — **3.9×** (9.63 -> 37.3).
+In total from the first working version - **3.9×** (9.63 -> 37.3).
 
 | shape M×K×N | v11 | hipBLASLt fp16 | ratio |
 |---|---:|---:|---:|
 | 2048×5120×17408 | 37.14 | 20.22 | **×1.84** |
 | 2048×8704×5120 | 36.26 | 19.49 | ×1.86 |
 | 512×5120×17408 | 36.65 | 19.23 | ×1.91 |
-| 8192×5120×17408 | 37.30 | — | — |
+| 8192×5120×17408 | 37.30 | - | - |
 
-Efficiency relative to the int4 peak — **38%** (versus 82% for hipBLASLt relative to its own).
+Efficiency relative to the int4 peak - **38%** (versus 82% for hipBLASLt relative to its own).
 
 ⚠️ **Variant 11 first computed INCORRECTLY, and the built-in
 check caught it.** The buffer index stayed `g & 1`, while `g` now grows by two,
@@ -6254,7 +6254,7 @@ it, the error would have passed unnoticed and entered the report as a gain.
 the fastest. After prefetching appeared, occupancy stopped
 deciding: the latency is now hidden by the pipeline, not by a reserve of waves.
 
-## 01.09 — why only 37 TOPS: an investigation by three subagents, and the answer 50
+## 01.09 - why only 37 TOPS: an investigation by three subagents, and the answer 50
 
 The question "why 38% of the peak" was assigned to three lines of inquiry at once: static analysis
 of the machine code, external sources about others' kernels, and our own measurements on free
@@ -6266,7 +6266,7 @@ cards (the production server was deliberately stopped).
 |---|---:|---:|---:|
 | fp16 | 24.58 | 20.2-20.6 (hipBLASLt) | 82-84% |
 | int8 | 49.15 | 25-31 (rocBLAS) | 51-63% |
-| int4 | 98.30 | NO published kernels exist | — |
+| int4 | 98.30 | NO published kernels exist | - |
 
 The cause is architectural: on CDNA one `MFMA` occupies the matrix pipeline for 16-32
 cycles, and during all that time the issue port is free for reads and address arithmetic.
@@ -6280,7 +6280,7 @@ repositories, without a concrete measurement. A guideline, not a fact.
 ### What the static analysis gave: density 53%
 
 In the hot block of variant 11, for every 32 `v_dot8_i32_i4` there are 28 auxiliary
-instructions — 12 `ds_read_b32`, 11 `s_waitcnt lgkmcnt`, the rest address
+instructions - 12 `ds_read_b32`, 11 `s_waitcnt lgkmcnt`, the rest address
 arithmetic. The density ceiling is 49.4 TOPS, and idle time on
 LDS latency at an occupancy of 4 waves cuts it further.
 
@@ -6296,8 +6296,8 @@ The most valuable finding came from isolating the factors:
 | without scales, unrolled | 93.27 (full peak) |
 
 The cause: `As` and `Bs` were read from GLOBAL memory right in the epilogue of each
-group — 8+4 reads per thread at full latency, and the conversion of the accumulators
-depends on them. Tiles A and B we fetched into LDS, while the scales —
+group - 8+4 reads per thread at full latency, and the conversion of the accumulators
+depends on them. Tiles A and B we fetched into LDS, while the scales -
 did not.
 
 The measurements also ruled out two suspicions: the memory bandwidth is used at 45%
@@ -6315,8 +6315,8 @@ versus 256x12 separate reads), with the same double buffering.
 | 2048×8704×5120 | 36.26 | **50.11** | 19.49 | **×2.57** |
 | 512×5120×17408 | 36.65 | **48.14** | 19.23 | **×2.50** |
 
-**51% of the int4 peak** — that is exactly the share that AMD libraries take for
-int8. From the first working version — 5.2× (9.63 -> 50.1).
+**51% of the int4 peak** - that is exactly the share that AMD libraries take for
+int8. From the first working version - 5.2× (9.63 -> 50.1).
 
 ⚠️ Variant 12 first gave 51.25 TOPS and computed INCORRECTLY: the insertion
 of the scale fetch was not applied because of a template mismatch, and the kernel
@@ -6343,7 +6343,7 @@ unrolling only removes the loop overhead and costs nothing. In the
 real kernel each unrolled iteration holds one more set of LDS addresses and
 the read values.
 
-**But the goal of unrolling — raising the share of useful instructions — is correct**, and
+**But the goal of unrolling - raising the share of useful instructions - is correct**, and
 it was achieved differently: not by repeating the body, but by reducing the number of
 instructions in it.
 
@@ -6363,9 +6363,9 @@ bottleneck under which it was obtained**, and after the limit shifts, the techni
 re-measured.
 
 Summary over three shapes: 52.08 / 52.00 TOPS, i.e. **×2.58 relative to hipBLASLt
-fp16** and **53% of the int4 peak**. From the first working version — 5.4×.
+fp16** and **53% of the int4 peak**. From the first working version - 5.4×.
 
-## 01.09 — W4A4 in the production format and integration into vLLM
+## 01.09 - W4A4 in the production format and integration into vLLM
 
 ### Two discrepancies with the production format, both resolved
 
@@ -6394,18 +6394,18 @@ removed a whole array from LDS and SPED UP the kernel: 48.86 -> 50.65 TOPS.
 
 ### Activation quantization: 2.4%
 
-The first version computed the group sums via `atomicAdd` on every word — 1.3
+The first version computed the group sums via `atomicAdd` on every word - 1.3
 million atomic additions, 27 GB/s instead of 500, an overhead of 13.2%. When each thread
 started taking the WHOLE group and writing the sum in a single store: **0.179 ms versus 7.2 ms
 of multiplication, i.e. 2.4%**.
 
 ### Integration
 
-* `vllm/model_executor/kernels/linear/mixed_precision/w4a4/` — the extension
+* `vllm/model_executor/kernels/linear/mixed_precision/w4a4/` - the extension
   is built on the first call via `torch.utils.cpp_extension.load`, without
   rebuilding all of vLLM;
 * the correction `D` is computed in `process_weights_after_loading`;
-* it is enabled by `VLLM_ROCM_W4A4` — this is a THRESHOLD on the number of tokens: in decode
+* it is enabled by `VLLM_ROCM_W4A4` - this is a THRESHOLD on the number of tokens: in decode
   there is no gain, because there the limit is not arithmetic but reading the weights.
 
 ⚠️ **The first launch attempt failed not on the computation but on tracing.** The branch
@@ -6416,8 +6416,8 @@ implementation for tracing).
 
 ### Correctness
 
-Against the reference with QUANTIZED activations the relative error is **0.000168** — the kernel
-computes what it should. Against the fp16 reference — **13.4%** on random data, and this is
+Against the reference with QUANTIZED activations the relative error is **0.000168** - the kernel
+computes what it should. Against the fp16 reference - **13.4%** on random data, and this is
 no longer an error but the price of four bits in the activations. Therefore it is not this
 measurement that decides, but perplexity.
 
@@ -6431,7 +6431,7 @@ Test machine 9B-AWQ, TP=2, context window 32768, chunk 8192, both branches in on
 | 8 763 | 1720.8 | **2759.6** | +60.4% |
 | 18 148 | 1599.2 | **2451.4** | +53.3% |
 
-That is, ×2.5 on the multiplication itself turns into +53…+76% end-to-end — exactly
+That is, ×2.5 on the multiplication itself turns into +53…+76% end-to-end - exactly
 as much as should be expected given the share of linear layers in the prefill stage.
 
 **But the text is corrupted**: "Probytsivlialoseservnorsnbsrrrrrr" instead of a coherent
@@ -6439,14 +6439,14 @@ answer.
 
 ⚠️ Here an important circumstance matters: the prompt of that check has about 20 tokens,
 that is, BELOW the enabling threshold of 256. The W4A4 path should not have been engaged on it
-at all. So this is not simply coarse quantization — something corrupts the state. Post-mortem:
+at all. So this is not simply coarse quantization - something corrupts the state. Post-mortem:
 leave the buffer registration in place, raise the threshold to an unreachable value and see whether
 the text recovers.
 
 ### Cause: the symbolic shape froze the branching in the graph
 
 The threshold post-mortem confirmed the suspicion: at `VLLM_ROCM_W4A4=100000000` (that is, the path
-is unreachable, but the buffer `w4a4_d` is still registered) the text was flawless —
+is unreachable, but the buffer `w4a4_d` is still registered) the text was flawless -
 "Kyiv. According to the Constitution of Ukraine…". At `256`, garbage. So the culprit is not
 the weight preparation at loading, but the kernel call itself.
 
@@ -6461,7 +6461,7 @@ if ... and x_2d.shape[0] >= envs.VLLM_ROCM_W4A4:
 dynamic shapes is a symbolic quantity. A comparison of a symbol with a number
 is evaluated ONCE, during tracing, on the shape with which the graph was built
 (warm-up runs with a long prompt), and it freezes in the graph as a constant. Then the graph
-executes for any length — and the twenty-token request also goes through
+executes for any length - and the twenty-token request also goes through
 the four-bit activations, for which it was not designed.
 
 **Rule.** In a traced function one must not branch on the shape of the input if
@@ -6497,7 +6497,7 @@ match character for character:
 
 The linear part of the fit: 1882 -> **3075 tokens/s**, i.e. where the linear
 layers live, the gain is 1.63×. The quadratic term (attention) has hardly changed
-(5.12e-09 versus 4.72e-09) — and was not supposed to.
+(5.12e-09 versus 4.72e-09) - and was not supposed to.
 
 The speed is now confirmed, but the match of texts is still NOT proof of quality: the sample
 has ~20 tokens, i.e. it goes through the fallback. Perplexity on a long prompt decides
@@ -6529,15 +6529,15 @@ an error.
 Suspicion: the scale is taken for the WHOLE ROW (`quant_rows`: `sa = max|x|/7` over all
 K = 5120 values). Transformer activations have outliers on individual channels, and
 one such outlier raises `sa` so much that the remaining values fall into the zero-to-second
-level. The weights have the scale set per group of 128 — the activations have one per
+level. The weights have the scale set per group of 128 - the activations have one per
 row.
 
-A measurement that will resolve this: `VLLM_ROCM_W4A4_SIM` — the same quantization by means of
+A measurement that will resolve this: `VLLM_ROCM_W4A4_SIM` - the same quantization by means of
 PyTorch with immediate dequantization, after which the ORDINARY W4A16 path performs the multiplication.
 The kernel itself is not engaged, so:
 
-* if the "per row" substitution also gives ~168 — the kernel computes correctly, the scheme is to blame;
-* if the substitution gives ~7 and the kernel 168 — there is an error in the kernel;
+* if the "per row" substitution also gives ~168 - the kernel computes correctly, the scheme is to blame;
+* if the substitution gives ~7 and the kernel 168 - there is an error in the kernel;
 * the "per group 128" substitution immediately shows whether the transition to
   group scales is worth the effort.
 
@@ -6549,7 +6549,7 @@ were accepted, two were rejected.
 Accepted:
 
 * **the group must be exactly 128.** In the preparation of `w4a4_d` `_g = 128` is hard-coded, and
-  `w_s_skinny` has the shape `[N, K//group_size]` — with a group of 32 or 64 the shapes
+  `w_s_skinny` has the shape `[N, K//group_size]` - with a group of 32 or 64 the shapes
   would not match and loading would fail.
 * **K must be a multiple of 256.** The kernel processes groups in PAIRS (`g += 2`) and
   unconditionally reads group `g+1`; with an odd number of groups the last step would go
@@ -6565,8 +6565,8 @@ Accepted:
 
 Rejected:
 
-* "hard-coded `--offload-arch=gfx1030`" — the whole fork is exactly for gfx1030;
-* "`ext is None` will give an `AttributeError`" — formally so, and a fallback was added, but
+* "hard-coded `--offload-arch=gfx1030`" - the whole fork is exactly for gfx1030;
+* "`ext is None` will give an `AttributeError`" - formally so, and a fallback was added, but
   the case is unreachable: the buffer `w4a4_d` is created only where the extension has already
   been built, in the same process.
 
@@ -6587,7 +6587,7 @@ kernel" was closed by measurement, not by reviewing the code.
 **The scale over the whole row is to blame.** One channel outlier among 5 120 values
 raises `sa = max|x|/7` so much that the rest falls into the lowest levels, the first and second of
 sixteen. The transition to a group of 128 (the same unit as for the weights) reduces
-the perplexity from 168 to 8.15 — twenty times.
+the perplexity from 168 to 8.15 - twenty times.
 
 ⚠️ But 8.149 versus 6.656 is **+22.4%**, and for production this is not enough: for
 comparison, int4-KV cost 0.4%. So the group scales move W4A4 from
@@ -6597,7 +6597,7 @@ The next step is cheap and does not require the kernel: the same substitution, b
 layer types. In transformers the channel outliers are concentrated at the inputs of `down_proj`
 and `o_proj` (exactly `RowParallelLinear` in vLLM), whereas `qkv` and `gate_up`
 take as input the output of normalization, which behaves much more calmly. If
-the overhead lives exactly there, then the W4A4 path can be given to only half of the layers — and
+the overhead lives exactly there, then the W4A4 path can be given to only half of the layers - and
 keep most of the gain for a small part of the price.
 
 ### Cost by layer type
@@ -6606,7 +6606,7 @@ The same substitution, but selectively (`VLLM_ROCM_W4A4_SIM` 3 and 4):
 
 | what is quantized, scale per group | perplexity | versus baseline 6.656 |
 |---|---:|---:|
-| nothing | 6.656 | — |
+| nothing | 6.656 | - |
 | all linear layers | 8.149 | +22.4% |
 | only `qkv` and `gate_up` | **7.007** | **+5.3%** |
 | only `down_proj` and `o_proj` | 7.393 | +11.1% |
@@ -6614,7 +6614,7 @@ The same substitution, but selectively (`VLLM_ROCM_W4A4_SIM` 3 and 4):
 The outliers indeed sit at the inputs of `down_proj` and `o_proj` (in vLLM this is exactly
 `RowParallelLinear`): they cost twice as much as the rest, although they carry only
 35% of the multiplications (by parameters: `qkv` 26.2 million + `gate_up` 178.3 million versus
-`o_proj` 21.0 million + `down` 89.1 million). Together the cost is larger than the sum of the parts —
+`o_proj` 21.0 million + `down` 89.1 million). Together the cost is larger than the sum of the parts -
 the layer errors compound.
 
 Hence the switch `VLLM_ROCM_W4A4_SKIP_ROW`: do not admit W4A4 into these two layers.
@@ -6638,7 +6638,7 @@ is closed, and together with it the entire basis for direct loading into LDS
 (148 while the ceiling would allow six waves).
 
 **A single buffer for sA gives +5.2%** (54.71-54.83 versus 51.97-52.11 in three
-runs, spread 0.15%) — and this is NOT due to occupancy, it did not change. The gain
+runs, spread 0.15%) - and this is NOT due to occupancy, it did not change. The gain
 comes from simpler addressing: the term `cur*BM*34` disappears in every read of sA,
 146 registers instead of 148.
 
@@ -6694,7 +6694,7 @@ Gain: +77.5 / +64.8 / +55.5% for all layers and +43.2 / +37.2 / +32.9% with
 1.41 times, respectively.
 
 **The kernel confirmed the prediction of the substitution.** The substitution gave 8.149 and 7.007,
-the kernel gave 8.003 and 7.089 — a discrepancy of 1.8% and 1.2%, i.e. the instrument built
+the kernel gave 8.003 and 7.089 - a discrepancy of 1.8% and 1.2%, i.e. the instrument built
 before the kernel was written correctly predicted its behavior. This closes the question
 about the integration: it does exactly what was intended.
 
@@ -6709,7 +6709,7 @@ in `docs/plan-w4a4.md`.
 
 The substitution with rotation within the group (`VLLM_ROCM_W4A4_SIM` 5 and 6): the activations
 are rotated, quantized and rotated back, `q(xH)·H^T`, while the weight stays
-as is. This shows the PURE contribution of the rotation on the activation side — the baseline 6.656 already
+as is. This shows the PURE contribution of the rotation on the activation side - the baseline 6.656 already
 contains 4-bit weights.
 
 | branch | perplexity | versus baseline |
@@ -6724,10 +6724,10 @@ This is expected: the Hadamard transform spreads the channel outliers over the w
 so the group maximum falls, and with it the quantization step.
 
 ⚠️ **This is an optimistic bound, not a result.** In the substitution `x'` comes out
-16-bit, i.e. the multiplication is still W4A16 — there is no speed-up here at all. For
+16-bit, i.e. the multiplication is still W4A16 - there is no speed-up here at all. For
 the four-bit activations to really enter the product, the weight must be kept in
 the INVERTED basis: `y = q(xH)·(WH)^T`. So requantization of the weights is needed, and
-it will add its own error — in particular because the AWQ scale selection will disappear.
+it will add its own error - in particular because the AWQ scale selection will disappear.
 
 The next measurement is precisely about this: invert and requantize the weights at loading,
 and leave the activations 16-bit. If this action alone costs more than +1.7%, then
@@ -6735,7 +6735,7 @@ the rotation gives nothing compared with the simple `SKIP_ROW` switch.
 
 ⚠️ A trap on which the first run did not start at all: the Hadamard matrix
 was built on the CPU and copied to the card at the first call, and the first
-call fell on CAPTURING OF GRAPHS — `Cannot copy between CPU and CUDA tensors
+call fell on CAPTURING OF GRAPHS - `Cannot copy between CPU and CUDA tensors
 during CUDA graph capture`. Tellingly, the production kernel did not have this trap: it has a threshold on batch size,
 and the capture runs on 1-2 tokens, i.e. below
 the threshold. The substitution, however, has no threshold. Fixed by building entirely on the card by
@@ -6744,7 +6744,7 @@ the Sylvester identity `H[a][b] = (-1)^popcount(a & b)` plus a cache warm-up in
 
 ### The rotation for real: a dead end
 
-The rotation is actually implemented — the weights are rotated by the Hadamard transform within
+The rotation is actually implemented - the weights are rotated by the Hadamard transform within
 the group and requantized at loading (`VLLM_ROCM_W4A4_ROT`),
 the activations are rotated before the multiplication. Three branches on the test machine 9B-AWQ:
 
@@ -6753,12 +6753,12 @@ the activations are rotated before the multiplication. Three branches on the tes
 | baseline | 1796 | 1727 | **6.651** |
 | weight rotation only, activations fp16 | 1680 | 1625 | **7.020** |
 
-**The requantization of the weights itself costs +5.6% perplexity** — almost as much as
+**The requantization of the weights itself costs +5.6% perplexity** - almost as much as
 the whole simple variant without rotation with `down_proj`/`o_proj` disabled
 (7.089, i.e. +6.2%). Plus, the rotation of the activations takes another ~6% of the prefill.
 
 The reason is clear: in the substitution the weight remained quantized in the ORIGINAL basis, with
-the scales selected by AWQ. A real rotation destroys this selection — one has to
+the scales selected by AWQ. A real rotation destroys this selection - one has to
 requantize, and our requantization is simple (RTN by the minimum and maximum
 of the group). QuaRot at this point has GPTQ in the inverted basis, i.e. a selection with
 calibration on data. This is a separate large project, and without it the rotation does not
@@ -6766,7 +6766,7 @@ give anything.
 
 The synthetic estimate predicted this: the overhead of the rotation and requantization
 equaled 9.91%, while the 4-bit weight itself costs 10.07%. That is,
-requantization doubles the weight error — and the gain on the activation side
+requantization doubles the weight error - and the gain on the activation side
 (21.02% -> 12.32%) is eaten away.
 
 The full inverted W4A4 confirmed this definitively:
@@ -6787,7 +6787,7 @@ on both measures at once.
 through rotation, but through EIGHT bits in the activations, where outliers simply have
 nothing to spoil it with: 256 levels instead of 16.
 
-## 02.09 — W4A8 for linear layers
+## 02.09 - W4A8 for linear layers
 
 After the 4-bit activations proved too costly in quality (see
 above), the natural next step is eight bits. There outliers simply have nothing
@@ -6797,7 +6797,7 @@ to spoil: 256 levels instead of 16.
 
 The original design took unsigned activations with an offset of +128 and `v_dot4_u32_u8`.
 Then a term `128·(G·zp − Sq)` appears in the layout, which has to be
-stored for each pair (column, group) — about 195 MiB per card for 27B.
+stored for each pair (column, group) - about 195 MiB per card for 27B.
 
 Signed activations do not need this. Instead we shift the WEIGHTS:
 `q_s = q − 8`, `zp_s = zp − 8`, and then
@@ -6806,7 +6806,7 @@ Signed activations do not need this. Instead we shift the WEIGHTS:
 Σ x·W = sa_g·sw_g·[ sdot4(a, q_s) − zp_s,g·Sa_g ]
 ```
 
-where `a` is signed 8-bit (`sa = max|x|/127`), `Sa_g = Σ a_k` — the signed sum over
+where `a` is signed 8-bit (`sa = max|x|/127`), `Sa_g = Σ a_k` - the signed sum over
 the group. **No correction on the weight side.** The offset by 8 is performed where we
 rewrite the weight into LDS anyway.
 
@@ -6824,10 +6824,10 @@ nibble separately.
 | **W4A8 signed** | **14.40** | **25.33** | **54.5%** |
 | hipBLASLt fp16 `torch.mm` | 18.07 | 20.21 | 87% of 23.21 |
 
-The share of the ceiling is the same in both integer paths — that is, the implementation
+The share of the ceiling is the same in both integer paths - that is, the implementation
 is equally efficient, and the difference between them is exactly the difference in instruction ceilings.
 
-The quantizer: **0.107 ms versus 14.40 — 0.73%** overhead (for the four-bit one
+The quantizer: **0.107 ms versus 14.40 - 0.73%** overhead (for the four-bit one
 it is 2.4%, because there only half of the wave packs). The dequantization error is 2.04%.
 
 The cost of eight bits versus fp16 on data with outliers ×60: **2.39%** versus 17.9%
@@ -6837,7 +6837,7 @@ identity of the decomposition exactly, with zero difference.
 
 ### Integration
 
-The kernels were added to the same extension as W4A4 (`w4a4_ext.hip`) — so as not to pay
+The kernels were added to the same extension as W4A4 (`w4a4_ext.hip`) - so as not to pay
 for a second build at startup. The new constants are named `WORDS8` and `WORDS8_RAW`: in
 the four-bit path `WORDS = GS/8`, while here the activations occupy a byte, so the number of words per
 group is twice as large. ⚠️ The first build failed precisely on this: the copied kernel
@@ -6860,14 +6860,14 @@ Test machine 9B-AWQ, TP=2, context window 32768, chunk 4096, both branches in on
 | decode, empty context | 79.20 | 78.93 | −0.3% |
 | **perplexity** | 6.6487 | **6.7029** | **+0.82%** |
 
-Decode did not change — the fallback below the threshold works as intended (at one token
+Decode did not change - the fallback below the threshold works as intended (at one token
 a 128×64 tile would be pointless).
 
 **This is a fundamentally different trade-off from W4A4.** A comparison on the same test machine:
 
 | path | prefill 2 390 | perplexity | cost |
 |---|---:|---:|---|
-| baseline | 1786 | 6.65 | — |
+| baseline | 1786 | 6.65 | - |
 | W4A4 all layers | 3186 (+78%) | 8.00 | +20% perplexity |
 | W4A4 without `down`/`o` | 2570 (+44%) | 7.09 | +6.2% |
 | **W4A8** | 2281 (+28%) | 6.70 | **+0.82%** |
@@ -6903,7 +6903,7 @@ The gain falls with the prompt length, and this is expected: at 74 thousand toke
 already takes 63-68% of the time, so ×1.23 on the linear part gives only +11% end-to-end.
 On short prompts, where the linear layers dominate, the gain is full.
 
-Decode did not change either on an empty context or at 32 thousand — the threshold
+Decode did not change either on an empty context or at 32 thousand - the threshold
 of enabling (256 tokens) works, and the decode step goes the old path.
 
 ⚠️ So W4A8 accelerates precisely the part that is the bottleneck on SHORT and
@@ -6918,7 +6918,7 @@ Three independent checks on the production model itself:
 |---|---:|---:|
 | perplexity (4 541 tokens of the log) | 3.7988 | **3.8009** (+0.055%) |
 | fact retrieval in a context of 26 thousand characters | 14/16 | **14/16** |
-| token-stream match of generation on 8 tasks | — | 3 of 8 identical, average shared prefix 60.5% |
+| token-stream match of generation on 8 tasks | - | 3 of 8 identical, average shared prefix 60.5% |
 
 ⚠️ On 27B the cost turned out to be **fifteen times smaller** than on 9B (+0.055%
 versus +0.82%). A larger model tolerates activation quantization better.
@@ -6946,7 +6946,7 @@ the service really runs in the mode that was measured.
 by the chain `vllm-service.sh -> vllm-start-retry.sh -> run-vllm-qwen.sh`, and none of
 them passes intermediate variables on. At first I put in the unit
 `Environment=W4A8=256`, counting on `export VLLM_ROCM_W4A8=${W4A8:-256}` in
-`run-int4-mtp.sh` — but that script does NOT launch the service. The unit came up, the path
+`run-int4-mtp.sh` - but that script does NOT launch the service. The unit came up, the path
 remained disabled, and this could be seen only from the fact that the speed did not
 change and the extension was never built. The unit must itself set
 `VLLM_ROCM_W4A8`.
@@ -6972,7 +6972,7 @@ while the linear part did not change (1940 versus 1982 tokens/s). ⚠️ The exp
 into slow memory" is WRONG: in the compiled kernel `vgpr_spill_count` equals
 zero and there is not a single access instruction to scratch. Both prefill kernels
 sit exactly at the ceiling of 256 registers. The true mechanism is not clarified, and
-it is not worth inventing it — it is enough that the direction is closed by measurement.
+it is not worth inventing it - it is enough that the direction is closed by measurement.
 
 **The other three are within noise.** In particular the balancing of work groups gave
 nothing: the causal imbalance is already balanced by the segmented softmax, the number
@@ -6986,10 +6986,10 @@ replace measurement.
 The variants file is saved as `~/vllm-bench/attn-variants/int4_per_token_head.py`,
 the engine was returned to the original state.
 
-## 03.09 — offloading the embedding table to RAM and the phantom of memory accounting
+## 03.09 - offloading the embedding table to RAM and the phantom of memory accounting
 
 Goal: free video memory for a configuration with 4 streams, without losing
-speed. Candidate — the embedding table `embed_tokens`: 1.18 GiB per rank,
+speed. Candidate - the embedding table `embed_tokens`: 1.18 GiB per rank,
 from which a few rows are read per step. It can be kept in RAM and mapped
 into the address space of the card (UVA), then reads go over the bus directly.
 
@@ -7010,8 +7010,8 @@ the memory is simply moved from one column to another.
 
 ### A trap of the instrument: a bimodal trace
 
-At first the gain looked larger — 70 469 tokens. This turned out to be an artefact of the measurement.
-Two branches with THE SAME arguments gave 513 012 and 473 550 tokens — 39 462
+At first the gain looked larger - 70 469 tokens. This turned out to be an artefact of the measurement.
+Two branches with THE SAME arguments gave 513 012 and 473 550 tokens - 39 462
 tokens of difference out of nothing.
 
 A formula that settles the question (checked on nine launches with an accuracy of
@@ -7021,24 +7021,24 @@ A formula that settles the question (checked on nine launches with an accuracy o
 cache (GiB) = UTIL × 15.98 − «consumed (weights + non-torch)» − «activation peak»
 ```
 
-"CUDAGraph memory" is not subtracted separately — it is already in the consumed.
+"CUDAGraph memory" is not subtracted separately - it is already in the consumed.
 
 ⚠️ **Bimodal is precisely the SUM of these two terms, and not either of them.** How it
-is split between the columns — by chance, and looking at one column is misleading:
+is split between the columns - by chance, and looking at one column is misleading:
 
 | branch | weights | consumed | peak | **sum** | tokens |
 |---|---:|---:|---:|---:|---:|
 | vyvant-bazovyj | 8.00 | 9.52 | 1.28 | **10.80** | 513 012 |
-| rozkyd-bez-1…3 | 8.00 | 9.52–9.53 | 1.26–1.28 | **10.78–10.81** | 513 012 |
+| rozkyd-bez-1…3 | 8.00 | 9.52-9.53 | 1.26-1.28 | **10.78-10.81** | 513 012 |
 | uva-bazovyj | 8.00 | 9.30 | **1.84** | **11.14** | 473 550 |
 | vyvant-vyvant | 8.00 | 9.30 | **1.84** | **11.14** | 473 550 |
 | avto-kontrol | 8.00 | **9.86** | 1.31 | **11.17** | 473 550 |
 | uva-uva | 6.82 | 9.27 | 1.30 | 10.57 | 544 019 |
 | komp-utl97 | 6.82 | 9.27 | 1.28 | 10.55 | 580 663 |
 
-Two clusters — 10.78–10.81 and 11.14–11.17, a difference of 0.35 GiB ≈ 40 thousand tokens.
+Two clusters - 10.78-10.81 and 11.14-11.17, a difference of 0.35 GiB ≈ 40 thousand tokens.
 `uva-bazovyj` and `avto-kontrol` lie in one cluster, but the first has a peak of 1.84
-at consumed 9.30, and the second — 9.86 at a peak of 1.31. The cache can be compared between branches
+at consumed 9.30, and the second - 9.86 at a peak of 1.31. The cache can be compared between branches
 only at an equal SUM; adjacency in one queue does not save it from this.
 
 Hence also the honest estimate of the offloading: 10.80 − 10.56 = **0.24 GiB** of 1.18,
@@ -7046,23 +7046,23 @@ physically freed. The rest is the phantom of accounting.
 
 ### Check: whether those 0.91 GiB are really occupied
 
-Two ways to recover the memory, both under real load — prefill on
+Two ways to recover the memory, both under real load - prefill on
 74 106 tokens and decode on a context of 32 thousand:
 
 | branch | cache | over the window 262144 | verdict |
 |---|---:|---:|---|
-| without UVA (baseline) | 513 012 | 1.96× | — |
-| UVA, counter alone | 544 019 | 2.08× | — |
+| without UVA (baseline) | 513 012 | 1.96× | - |
+| UVA, counter alone | 544 019 | 2.08× | - |
 | UVA + UTIL 0.97 | 580 663 | 2.21× | ✅ survived |
 | **UVA + explicit cache 5.76 GiB** | **676 500** | **2.58×** | ✅ **survived** |
 
 **Raising UTIL compensates nothing.** The gain of 36 644 tokens equals
-0.313 GiB, while the additional budget from 0.95 → 0.97 is 0.02 × 15.98 =
+0.313 GiB, while the additional budget from 0.95 -> 0.97 is 0.02 × 15.98 =
 0.320 GiB. The match is 98%: UTIL simply spends the safety margin, and the same gain
 would have been there without any offloading.
 
 **Explicitly setting the cache compensates fully.** `--kv-cache-memory-bytes 6184752906`
-gave 676 500 tokens — by 163 488 (+31.9%) more than the baseline — and the server withstood
+gave 676 500 tokens - by 163 488 (+31.9%) more than the baseline - and the server withstood
 the load. The speed did not change: 380.6 tokens/s of prefill at 74 thousand versus
 392.0 for the baseline, decode 28.20 versus 27.02 (spread of the branches ±2%).
 
@@ -7077,12 +7077,12 @@ result.total_consumed = (
 )                                          # vllm/utils/mem_utils.py
 ```
 
-— so it subtracts the same memory a second time.
+So it subtracts the same memory a second time.
 
 ### Fix
 
 `register_uva_phantom_bytes()` in `mem_utils.py` accumulates phantom bytes, and
-`memory_profiling` returns them into `total_consumed`. The size is NOT hard-coded as a constant —
+`memory_profiling` returns them into `total_consumed`. The size is NOT hard-coded as a constant -
 the offloader measures it with the instrument: it reads `mem_get_info` before and after
 the transfer and takes the difference between what should have been freed and what the driver
 actually returned. Outside `VLLM_ROCM_EMBED_UVA` the counter is zero, and the accounting does not
@@ -7094,7 +7094,7 @@ change at all.
 
 | branch | weights | consumed | peak | cache | tokens | load |
 |---|---:|---:|---:|---:|---:|---|
-| control (UVA disabled) | 8.00 | 9.86 | 1.31 | 4.02 | 473 550 | — |
+| control (UVA disabled) | 8.00 | 9.86 | 1.31 | 4.02 | 473 550 | - |
 | **auto (UVA + correction)** | **6.82** | **8.42** | 1.28 | **5.48** | **642 675** | ✅ survived |
 
 The number was obtained WITHOUT `--kv-cache-memory-bytes`. The speed did not change at all:
@@ -7102,7 +7102,7 @@ prefill 394.7 tokens/s on 74 106 tokens versus 392.0 without offloading, decode
 28.20 at 32 thousand versus 27.02.
 
 ⚠️ The instrument reported "the driver returned **0.00 GiB**": free memory according to
-the driver did not increase by a single byte — the freeing of the weights and the mapping of
+the driver did not increase by a single byte - the freeing of the weights and the mapping of
 host memory cancel out exactly to zero. Because of this the correction could not be derived
 from `mem_get_info` alone; an experiment with an explicitly set cache was needed, which
 proved that the memory is indeed free.
@@ -7111,24 +7111,24 @@ Enabled by default in `~/models/mode-threads.sh` (`EMBEDUVA=1`, further into the
 `Environment=VLLM_ROCM_EMBED_UVA`). In the mode with MTP it remains disabled until
 it is measured there separately.
 
-## 03.09 — degeneration of long reasoning: what was refuted
+## 03.09 - degeneration of long reasoning: what was refuted
 
 The production service at 02:27 produced 11 thousand characters of reasoning, broke down into garbage
-(hieroglyphs, "primary primary primary") and **gave no answer at all** — after
+(hieroglyphs, "primary primary primary") and **gave no answer at all** - after
 `</details>` zero characters.
 
 ### Instrument
 
-`~/vllm-bench/degeneration.py` — three signs together, because the shape of the breakdown is different each time:
+`~/vllm-bench/degeneration.py` - three signs together, because the shape of the breakdown is different each time:
 foreign script, the longest run of a repeated word in a row, **periodicity** (the share of
 repeated 5-grams, `variety()` from `prompts.py`). Threshold: >3 / ≥5 / >0.05.
 
 The probe is a Ukrainian poem (`zapyt-virsh.txt`), `t=1.0 top_p=0.95 top_k=20`,
 8 seeds, ~10 min per branch without restarting the server. Healthy runs give
-periodicity 0.003–0.037, the broken ones — 0.18–0.75.
+periodicity 0.003-0.037, the broken ones - 0.18-0.75.
 
 ⚠️ The field with the reasoning in the answer is called `reasoning`, and NOT
-`reasoning_content`. An error in it gives 0 characters and a false verdict "clean" —
+`reasoning_content`. An error in it gives 0 characters and a false verdict "clean" -
 I caught myself on this with the very first run.
 
 ### The kernel is sound, the sampling breaks
@@ -7140,17 +7140,17 @@ The same server, the same request (a metro scene, in English):
 | greedy `t=0` | **0.0084** | coherent text, 26 720 characters |
 | stochastic `t=1.0` | **0.4226** | `-\n-\n-\n…` until the end |
 
-Speculation is lossless for the greedy choice — and the output confirms this, that is,
+Speculation is lossless for the greedy choice - and the output confirms this, that is,
 the computations are correct.
 
 ⚠️ **BUT the conclusion "the sampling path breaks" was false.** This observation
 is on ONE request (a metro scene). On the poem the greedy pass degenerates in the same
 way: periodicity **0.7743**, the tail spins
 `"mahla" (Muggle) is "mahla"? Let's use…` until the end of 8000 tokens. There is no break at
-the boundary "greedy / sampling" — the model locks into a loop also at `t=0`.
+the boundary "greedy / sampling" - the model locks into a loop also at `t=0`.
 The cause is not in the sampler.
 
-### Three "obvious" causes — all refuted
+### Three "obvious" causes - all refuted
 
 | branch | what was changed | broken |
 |---|---|---:|
@@ -7159,7 +7159,7 @@ The cause is not in the sampler.
 | `bezmtp` | speculation disabled | 6 of 8 |
 | `minp` | `min_p=0,05` | 2 of 2 |
 
-None changes the frequency of breakdowns. In particular **`min_p` does not cure** — and it is
+None changes the frequency of breakdowns. In particular **`min_p` does not cure** - and it is
 precisely that which I pointed to as the cause when MTP forbade it.
 
 ### Temperature acts in the OPPOSITE way
@@ -7187,15 +7187,15 @@ of randomness, but in the SHAPE of the distribution from which one samples.
 
 It reaches a plateau of 3 of 8.
 
-### Our speed-ups are NOT to blame — proven directly
+### Our speed-ups are NOT to blame - proven directly
 
 `~/vllm-bench/queue-degeneration-3.sh`, branch `konserv`: **all the integer
-paths are disabled** — the cache `int8_per_token_head`, `VLLM_ROCM_INT8_PV_INT8=0`,
+paths are disabled** - the cache `int8_per_token_head`, `VLLM_ROCM_INT8_PV_INT8=0`,
 `VLLM_ROCM_QK_INT8=0`, `VLLM_ROCM_INT4_W4A8=0`, `VLLM_ROCM_INT4_PV_INT8=0`,
 `VLLM_ROCM_LMHEAD_INT8=0`, `VLLM_ROCM_W4A8=0`, speculation disabled. That is, a state
 close to 29.08, when the long answer passed cleanly.
 
-**Result: 5 of 8 broken — exactly as in the production one (5 of 8).**
+**Result: 5 of 8 broken - exactly as in the production one (5 of 8).**
 
 Thus the degeneration is caused neither by the int4 cache, nor by integer products
 of attention, nor by W4A8, nor by the 8-bit output projection, nor by speculation. This is not
@@ -7206,13 +7206,13 @@ What remains is a property of the model itself at 4 bits: in the reasoning mode,
 sampling (not greedy), in ~5 of 8 cases it locks into a loop
 inside the chain and does not reach the answer.
 
-### Penalties, temperature and width — summary of measures
+### Penalties, temperature and width - summary of measures
 
 | measure | broken of 8 |
 |---|---:|
 | nothing (production) | 5 |
 | `min_p=0,05` | 2 of 2 |
-| temperature 0.6–0.8 | 8 |
+| temperature 0.6-0.8 | 8 |
 | `frequency_penalty=0,3` | 5 |
 | `repetition_penalty=1,05` | 7 |
 | **`presence_penalty≥1,0`** | **3** |
@@ -7249,7 +7249,7 @@ Let's now compose in final directly:  "First year / To me ..."
 ```
 
 The model goes on reasoning aloud in the answer field. Therefore the "usable" answers remain
-1–3 of 8 under any sampling settings.
+1-3 of 8 under any sampling settings.
 
 ⚠️ **An instrument error.** The summary line of the queues `queue-budget.sh` counts by
 the OLD criterion (the counter replacement was not applied), so it overstates: it said
@@ -7258,7 +7258,7 @@ Take the numbers by recalculation, not from the summary line.
 
 ### 4 bits versus 5: the direction is there, the proof is not
 
-`~/vllm-bench/queue-quant.sh` — the same 8 seeds, the same parameters
+`~/vllm-bench/queue-quant.sh` - the same 8 seeds, the same parameters
 (`t=1.0 top_p=0.95 top_k=20 min_p=0`, `max_tokens=4000`), with different weights only.
 
 | | clean reasoning (period ≤0.02) | genuine answers | median period. | worst |
@@ -7266,18 +7266,18 @@ Take the numbers by recalculation, not from the summary line.
 | AWQ, 4 bits (production) | 2 of 8 | **1 of 8** | 0.0823 | 0.2658 |
 | UD-Q5_K_XL, 5 bits | 4 of 8 | **3 of 8** | 0.0382 | 0.1367 |
 
-Both models, when they do not loop, give a GENUINE poem — coherent,
+Both models, when they do not loop, give a GENUINE poem - coherent,
 in Ukrainian, with structure. The difference is only in frequency.
 
 ⚠️ **Paired permutation test: p = 0.1719, the sign is positive in 4 of 8.**
 That is, on eight seeds the advantage of five bits is NOT proven. The direction is visible from
-three independent measures (clean reasoning 2→4, answers 1→3, median
-0.082→0.038), but this is precisely a direction, not a conclusion.
+three independent measures (clean reasoning 2->4, answers 1->3, median
+0.082->0.038), but this is precisely a direction, not a conclusion.
 
 ### ⚠️ Test machine error: its own token limit
 
 In the AWQ branch **seven of eight answers are zero**, and almost all runs ran up against
-the `max_tokens=4000` limit with reasoning of 9–12 thousand characters (~3–4 thousand tokens).
+the `max_tokens=4000` limit with reasoning of 9-12 thousand characters (~3-4 thousand tokens).
 That is, no room was left for the answer AT ALL, and the "empty answer" could
 mean not a looping, but the exhausted limit of the test machine.
 
@@ -7285,7 +7285,7 @@ The periodicity indicator does not suffer from this (it looks at the shape of th
 but "the usability of the answer" does. The control with `max_tokens=12000` is
 `queue-capacity.sh`.
 
-### The temperature curve is complete: t=1.0 — the best of all
+### The temperature curve is complete: t=1.0 - the best of all
 
 | temperature | broken |
 |---:|---:|
@@ -7299,25 +7299,25 @@ but "the usability of the answer" does. The control with `max_tokens=12000` is
 There is no break at the boundary "greedy / sampling": the greedy pass on the poem gives
 periodicity 0.7743. The hypothesis of a sampler defect is withdrawn.
 
-### Disabling the reasoning — much worse, but this is a good INSTRUMENT
+### Disabling the reasoning - much worse, but this is a good INSTRUMENT
 
 `chat_template_kwargs.enable_thinking=false`: **0 good of 8**, periodicity
-of the answer 0.80–0.97. Example: "Hermiony **Hreynnier** … **sviyi** world, where
+of the answer 0.80-0.97. Example: "Hermiony **Hreynnier** … **sviyi** world, where
 **tihiia**", then the text falls apart into one character per line.
 
 The reasoning chain (mostly in English) serves as scaffolding; without it
-Ukrainian generation breaks at once — with the same sticking together on rare
+Ukrainian generation breaks at once - with the same sticking together on rare
 tokens as described for 4 bits. But this mode shows the damage directly,
-within seconds and without the noise of length — therefore it was taken as the instrument for comparing
+within seconds and without the noise of length - therefore it was taken as the instrument for comparing
 quantizations (`queue-bits-no-thinking.sh`, 16 seeds per branch).
 
-## 03.09 — CAUSE FOUND: speculation breaks generation in Ukrainian
+## 03.09 - CAUSE FOUND: speculation breaks generation in Ukrainian
 
 All night I measured on tasks with REASONING and saw no effect of MTP, because the model
-there it loops independently in the chain of thought (5–7 of 8, both with speculation and without
+there it loops independently in the chain of thought (5-7 of 8, both with speculation and without
 it). That noise completely masked the defect.
 
-The instrument that revealed it — the mode `enable_thinking=false` — shows direct
+The instrument that revealed it - the mode `enable_thinking=false` - shows direct
 generation without the chain of thought, in seconds, on short answers.
 
 ### Clean pair
@@ -7331,8 +7331,8 @@ int4, `lm_head` int8, `t=1.0 top_p=0.95 top_k=20`, **16 identical seeds**,
 | **MTP enabled (`SPEC_N=2`)** | **0** |
 | **MTP disabled** | **16** |
 
-The failure pattern with MTP: half of the runs cut off in a fragment after 20–100 tokens
-(49–236 characters), the other churns up to the limit with "scatter" 0.95–0.99 — one
+The failure pattern with MTP: half of the runs cut off in a fragment after 20-100 tokens
+(49-236 characters), the other churns up to the limit with "scatter" 0.95-0.99 - one
 character per line:
 
 ```
@@ -7364,7 +7364,7 @@ Without MTP the same request yields a genuine poem, periodicity 0.0000.
 ⚠️ That is, yesterday's conclusion "five bits are better" (3 of 8 vs 1 of 8) was noise
 from loops in reasoning, not a property of the weights.
 
-### ⚠️ "Speculation does not cost quality" — a false claim
+### ⚠️ "Speculation does not cost quality" - a false claim
 
 It holds ONLY WITH GREEDY CHOICE, the one on which the six depths were checked
 on 02.09 ("output identical byte for byte"). With sampling (`t>0`) MTP breaks
@@ -7376,16 +7376,16 @@ generation. This very claim misled me for a full day.
   offloading of the embedding table, KV cache **682 138 tokens, 2.60× the context window**);
 * `mode-mtp.sh` renamed to "ONLY FOR MEASUREMENTS" and equipped
   with a warning;
-* in `the local router` added `thinking_token_budget = 6000` — against looping
+* in `the local router` added `thinking_token_budget = 6000` - against looping
   of the chain of thought, which is unrelated to MTP.
 
-The cost of disabling MTP — ~51% of decoding on a long context.
+The cost of disabling MTP - ~51% of decoding on a long context.
 
 *(Section removed: the author's local client setup, not related to the engine.)*
 
-## 03.09 — speed indicator simply in Open WebUI
+## 03.09 - speed indicator simply in Open WebUI
 
-Open WebUI 0.6.33 has NO speed indicator of its own. The only thing it can do —
+Open WebUI 0.6.33 has NO speed indicator of its own. The only thing it can do -
 display the `usage` block as JSON in the tooltip under the ⓘ icon
 (`ResponseMessage.svelte:1139`), and even that only when the engine has sent the block.
 There is no live line anywhere, and it understands the `timings` field only from
@@ -7408,7 +7408,7 @@ of the server, not an estimate based on the number of chunks.
 
 **2. Open WebUI filter `shvydkist`** (`~/models/openwebui/shvydkist.py`,
 installed in the database as a global one). It computes the speed and shows the line
-as a `status` event — precisely the one Open WebUI displays above the answer while it
+as a `status` event - precisely the one Open WebUI displays above the answer while it
 is being written:
 
 ```
@@ -7419,15 +7419,15 @@ is being written:
 does `message.statusHistory.push(data)`, that is, the lines ACCUMULATE and
 are stored together with the conversation. Second, `get_event_emitter` on each event
 `status` rewrites the conversation record in the database (`socket/main.py:679`), and this record
-contains the whole conversation in full. Therefore the update step grows with the duration —
+contains the whole conversation in full. Therefore the update step grows with the duration -
 `duration/30`, within 1…15 s: an answer of 30 s gets about 30
-updates, a ten-minute one — about 120, not 600.
+updates, a ten-minute one - about 120, not 600.
 
 ⚠️ **Bypassing this record with a direct `sio.emit("events", …, to=session_id)` did NOT
 WORK, and the failure was silent.** `session_id` from the metadata is not the name of a room
 of socket.io, so the event vanished without any error: the filter counted correctly,
 the log showed a successful send, but nothing reached the client. Only
-a direct question "is the session among the rooms" — `False` — revealed this. Open WebUI's own events
+a direct question "is the session among the rooms" - `False` - revealed this. Open WebUI's own events
 arrive because `get_event_emitter` also sends to all sessions of the user from
 `USER_POOL` (`socket/main.py:645`). Therefore, in the final
 version everything goes through `__event_emitter__`, like all other events.
@@ -7436,7 +7436,7 @@ version everything goes through `__event_emitter__`, like all other events.
 does `raise e` (`utils/filter.py:127`). Because of this, every handler is wrapped in
 try/except and always returns whatever it got.
 
-## 03.09 — CAUSE OF THE BREAKDOWN WITH MTP: the recurrent state is shifted BEFORE the broadcast
+## 03.09 - CAUSE OF THE BREAKDOWN WITH MTP: the recurrent state is shifted BEFORE the broadcast
 
 Yesterday it was established WHAT breaks (speculation with sampling), but not why.
 Today the cause was found in the code and confirmed by measurements.
@@ -7453,7 +7453,7 @@ Today the cause was found in the code and confirmed by measurements.
 3. **With greedy choice, randomness takes no part at all.**
    `rejection_random_sample_kernel` exits immediately
    (`if is_greedy: return`, `rejection_sampler.py:791`), and the greedy kernel checks
-   the draft against `argmax`. That is why the greedy pass was byte-identical — this is
+   the draft against `argmax`. That is why the greedy pass was byte-identical - this is
    the only branch that cannot break.
 4. **Ranks accept a DIFFERENT number of drafts.** Measured below: 23.0% of steps.
 5. **The model is hybrid: 48 of 64 layers are `linear_attention`.** For them
@@ -7468,11 +7468,11 @@ Today the cause was found in the code and confirmed by measurements.
 Hence the broadcast aligns the TOKENS, but the recurrent state on the second card is already
 shifted by a different number of positions. Unlike the KV cache, where the discarded
 positions are simply overwritten by the next tokens, the recurrent state
-is cumulative — nothing overwrites it, and the divergence remains forever.
+is cumulative - nothing overwrites it, and the divergence remains forever.
 
 ### Measurements
 
-Test machine — `Qwen3.5-9B-AWQ-asym`: the only small model that HAS an MTP head
+Test machine - `Qwen3.5-9B-AWQ-asym`: the only small model that HAS an MTP head
 (`model_mtp.safetensors`, 15 keys). The regular `Qwen3.5-9B-AWQ` has none.
 The same instrument that gave 0 of 16: a poem without reasoning, 16 seeds, `t=1.0`,
 `top_p=0.95`, `top_k=20`.
@@ -7483,7 +7483,7 @@ The same instrument that gave 0 of 16: a poem without reasoning, 16 seeds, `t=1.
 | **with MTP** | **15 of 16** | **4 of 16** |
 
 ⚠️ **Speculation by itself is harmless.** On one card it is no worse than
-its absence (15 vs 14 — a difference within the noise, and the drafts indeed
+its absence (15 vs 14 - a difference within the noise, and the drafts indeed
 were made: the counter `spec_decode_num_drafts_total` is non-zero). It is
 precisely the combination of speculation with tensor parallelism that breaks it.
 
@@ -7512,7 +7512,7 @@ ranks would shift the recurrent state by the same number. Not verified.
 
 ### Fix: the broadcast moved before the state shift (03.09, verified)
 
-The change is minimal — the broadcast code itself is unchanged, only the PLACE of the call changed.
+The change is minimal - the broadcast code itself is unchanged, only the PLACE of the call changed.
 The block was moved out of `_bookkeeping_sync` into a separate method
 `GPUModelRunner._tp_sync_sampled_tokens`, and `execute_model` calls it right
 after `_sample` (line 4785), that is, BEFORE
@@ -7528,10 +7528,10 @@ The result on the same test machine, with the same 16 seeds and request:
 | for comparison, TP=1 | 15 |
 
 Hence speculation on two cards is now no worse than on one. Seed 111 fails
-in both cases equally (periodicity 0.1199) — this is a property of the model on
+in both cases equally (periodicity 0.1199) - this is a property of the model on
 this request, not of the parallelism.
 
-⚠️ **The first verification attempt declared the fix dead — and was wrong.**
+⚠️ **The first verification attempt declared the fix dead - and was wrong.**
 The safeguard searched the log for the line printed at the FIRST selection, but
 looked there right after the server start, when no request had yet been made.
 The safeguard itself worked correctly: without it the measurement would have gone on and
@@ -7545,7 +7545,7 @@ the measured 0.4% of decoding concerns the broadcast itself, not its relocation.
 responds normally.
 
 **Not yet done:** the fix was verified on 9B, but not on the production 27B, where
-0 of 16 was measured. Until this is done, enabling MTP in production is premature — all the more so
+0 of 16 was measured. Until this is done, enabling MTP in production is premature - all the more so
 since a separate defect, unrelated to this, remains in it: a worker hang on
 an aborted request.
 
@@ -7553,14 +7553,14 @@ an aborted request.
 
 The conditions are exactly those that gave 0 of 16: UTIL 0.95, window 262144, MTP n=2, one stream,
 int4 cache, tile 8, 8-bit lm_head, the same 16 seeds, the same request without
-reasoning, `EMBEDUVA=0` (as in that queue — so that the pair remained a pair).
+reasoning, `EMBEDUVA=0` (as in that queue - so that the pair remained a pair).
 
 | 27B, TP=2, MTP=2 | good out of 16 |
 |---|---:|
 | before the fix | **0** |
 | after the fix | **16** |
 
-Hence speculation no longer costs quality at all: 16 of 16 — exactly as many as
+Hence speculation no longer costs quality at all: 16 of 16 - exactly as many as
 the production service WITHOUT it gave.
 
 **The production mode became `mode-mtp.sh`** (it now also enables UVA by default):
@@ -7573,20 +7573,20 @@ KV cache 570 230 tokens, 2.18× the window
 
 Measured right after the switch: decode **41 tokens/s** on an empty context
 (three runs: 39.4 / 41.0 / 40.9), 201 drafts accepted out of 380, that is 52.9%.
-For comparison, the documented decode without speculation — 25.5 tokens/s.
+For comparison, the documented decode without speculation - 25.5 tokens/s.
 ⚠️ This comparison is NOT paired: 25.5 was measured earlier and in a separate run.
 
 Verified end to end: the broadcast line is in the log on BOTH ranks
 (`Worker_TP0` and `Worker_TP1`, 20:33:20); the speculation counters grow; a live
 request through the router yields clean Ukrainian text; the `min_p` self-healing
-worked as intended — the log shows "[min_p] server rejected — removing and
+worked as intended - the log shows "[min_p] server rejected - removing and
 retrying", then 200.
 
 ⚠️ **The worker hang on an aborted request is NOT fixed.** This is a separate defect
 (`num_accepted_tokens_event.synchronize()`, 21.08), and it remains. The risk
 was accepted by the user's decision: "earlier instabilities are not relevant now".
 What works against it now: long time limits on the clients (the router holds
-3600 s, Open WebUI has no limit at all) — that is, the client has no reason to cut off a request
+3600 s, Open WebUI has no limit at all) - that is, the client has no reason to cut off a request
 in the middle of prefill.
 
 ⚠️ The price of the switch is **streams**: MTP pays off only on one request at a time.
@@ -7599,17 +7599,17 @@ the router removes it. For generation this means sampling without a lower
 probability threshold. According to the 03.09 measurements this did not affect quality.
 
 
-## 04.09 — plan of the next phase: vision, video, agentic multithreading
+## 04.09 - plan of the next phase: vision, video, agentic multithreading
 
 The speed of the linear layers and attention has been brought to a ceiling visible to the instruments;
-the open remainder — the GDN wrapper on decode — goes into the queue AFTER the applied
+the open remainder - the GDN wrapper on decode - goes into the queue AFTER the applied
 tasks, not before them. The next phase consists of two branches:
 
-* **vision and video** — the model is multimodal, the tower in the checkpoint is COMPLETE (333
+* **vision and video** - the model is multimodal, the tower in the checkpoint is COMPLETE (333
   tensors), but vision is disabled in production (`MM=0`) and **over the whole log not a single image
   passed through it**. The goal is local video recognition with
   separate audio transcription on the CPU;
-* **agentic work** — four concurrent streams with prefix cache and
+* **agentic work** - four concurrent streams with prefix cache and
   offloading of the inactive cache to RAM; MTP speculation with multithreading
   is incompatible, so the modes differ.
 
@@ -7621,23 +7621,23 @@ number is LESS than our KV cache (570 230), that is, memory for an hour-long vid
 is sufficient; everything hinges on prefill, and it is precisely that which must be measured, not
 extrapolated from a fit on the 163 840 window.
 
-The full plan with the order of work, readiness criteria and the rationale for the order —
+The full plan with the order of work, readiness criteria and the rationale for the order -
 `docs/plan-video-agents.md`.
 
 
-## 04.09 — vision: the very first attempt showed where it gets stuck
+## 04.09 - vision: the very first attempt showed where it gets stuck
 
 Through the visual tower, over the whole time this work existed, not a single
 image has passed. The first attempt to fix this gave a negative, but quite definite
 result, and it is worth recording separately, because it does not match what
 the comment in the launch script assumed.
 
-**Test machine.** `Qwen3.5-9B-AWQ-asym` — the same architecture as the production 27B, the
+**Test machine.** `Qwen3.5-9B-AWQ-asym` - the same architecture as the production 27B, the
 same 333 vision tensors and the same tower (27 blocks, hidden 1152), but
 fits on ONE card. A run costs minutes instead of hours.
 
 **What happens.** The server with vision enabled does not start up at all.
-Four attempts in a row, the engine dies at one and the same place — right after
+Four attempts in a row, the engine dies at one and the same place - right after
 
 ```
 Encoder cache will be initialized with a budget of 16384 tokens,
@@ -7653,12 +7653,12 @@ of maximum size, and the maximum is taken from `size.longest_edge` in
 `preprocessor_config.json`: 16 777 216 pixels. One vision token covers
 32×32 pixels (`patch_size` 16 × `merge_size` 2), so 16 777 216 / 1024 =
 **16 384 vision tokens** in one pass through the tower. This is the same point that
-§6.9 called the site of a periodic `hipErrorIllegalAddress`, — only now
+§6.9 called the site of a periodic `hipErrorIllegalAddress`, - only now
 it is visible that it is not "periodic" but deterministic, as soon as vision is enabled.
 
 ⚠️ **The comment in `run-vllm-qwen.sh` must be corrected.** It explains `MM=0` by the fact
 that at encoder cache initialization "a page fault periodically fires". In fact
-with vision enabled this is not periodicity but stable behaviour, and conversely — §6.9
+with vision enabled this is not periodicity but stable behaviour, and conversely - §6.9
 correctly says that DISABLING vision does not save from that failure. These are two different things,
 which in the comment were merged into one.
 
@@ -7669,15 +7669,15 @@ tokens, that is, they pass even above the limit of 256.
 
 ### Three suspicions, dismissed the same day
 
-* **`deepstack_visual_indexes` is empty** — the same also in the official config
+* **`deepstack_visual_indexes` is empty** - the same also in the official config
   `Qwen/Qwen3.8-27B`. The quantization recipe lost nothing. ⚠️ But
   `use_deepstack` is computed as `hasattr(...)` (`qwen3_5.py:492`), that is, with
   an empty list it is True with zero levels; if a shape error ever surfaces,
   look here first.
-* **`vision_config.model_type`** here is `qwen3_5_vision`, officially `qwen3_5` —
+* **`vision_config.model_type`** here is `qwen3_5_vision`, officially `qwen3_5` -
   the string `qwen3_5_vision` is absent from the vLLM sources altogether, so nothing is dispatched by
   this field.
-* **The tower is copied to each rank** — no, it is shared: `ColumnParallelLinear` /
+* **The tower is copied to each rank** - no, it is shared: `ColumnParallelLinear` /
   `RowParallelLinear` with `disable_tp=use_data_parallel`
   (`qwen3_vl.py:411-428`), and `use_data_parallel` is enabled only when
   `mm_encoder_tp_mode == "data"`. Hence at TP=2 the tower costs about 0.4 GiB per
@@ -7688,7 +7688,7 @@ The fix that moves ViT to Triton is live and fires: the log contains
 `Using AttentionBackendEnum.TRITON_ATTN for MMEncoderAttention`.
 
 
-## 04.09 — vision on the production 27B: works, 4 correct of 4
+## 04.09 - vision on the production 27B: works, 4 correct of 4
 
 The negative result on the 9B test machine turned out to be a property of the TEST MACHINE, not of the model.
 The tower is shared between ranks, so at TP=1 it lies entirely on one card; on
@@ -7706,14 +7706,14 @@ Encoder cache will be initialized with a budget of 8192 tokens
 ```
 
 A 640×480 image costs about 330 prompt tokens together with the question, that is,
-the picture itself — about 300. The window remained at 32768 throughout.
+the picture itself - about 300. The window remained at 32768 throughout.
 
 ⚠️ The `max_pixels` limit is needed not for operation but for STARTUP: profiling
 runs one image of maximum size through the tower, and 16384 tokens on
 9B/TP=1 kill the engine without a Python traceback. On 27B/TP=2 the same limit
 saves from long profiling, but is no longer mandatory.
 
-## 04.09 — first video: the model understands both the content and the TIME
+## 04.09 - first video: the model understands both the content and the TIME
 
 Test video of 20 seconds, 480×360, four five-second segments with large
 digits 1, 2, 3, 4 on different backgrounds. Three questions, each in a separate request.
@@ -7721,10 +7721,10 @@ digits 1, 2, 3, 4 on different backgrounds. Three questions, each in a separate 
 | Question | Model answer | Verdict |
 |---|---|---|
 | which numbers and in what order | "first 1, then 2, next 3, and finally 4" | ✅ |
-| at which second does 3 appear | "at about the 11th second" (actually 10–15) | ✅ |
+| at which second does 3 appear | "at about the 11th second" (actually 10-15) | ✅ |
 | how many different numbers | "4 different numbers" | ✅ |
 
-The same at fps=2 and fps=1 — 6 correct of 6. **The model really understands time**, and
+The same at fps=2 and fps=1 - 6 correct of 6. **The model really understands time**, and
 not only the content of the frames: it relies on the time stamps that the loader supplies.
 
 ### `do_sample_frames` must be FALSE
@@ -7741,7 +7741,7 @@ IndexError: index 51 is out of bounds for axis 0 with size 40
 
 The vLLM loader ALREADY selected the frames (40 of them for 20 s at fps=2) and set
 `do_sample_frames = False` in the metadata. When the client passes `true`, the processor
-HuggingFace tries to select AGAIN — by the indices of the source
+HuggingFace tries to select AGAIN - by the indices of the source
 500-frame video (`[0, 13, 26, 38, 51, …]`), which are not in an array of 40 frames.
 In the vLLM sources this is stated directly (`qwen3_vl.py:1311`):
 "Make sure that do_sample_frames in mm_kwargs is false for presampled videos".
@@ -7749,7 +7749,7 @@ In the vLLM sources this is stated directly (`qwen3_vl.py:1311`):
 ⚠️ The model card's advice ("`--media-io-kwargs '{"video":{"num_frames":-1}}'`
 together with `do_sample_frames: True`") does NOT work on this build.
 
-### The cost of video in tokens — exactly linear
+### The cost of video in tokens - exactly linear
 
 Measured by a processor call without any card (480×360, `max_pixels` 1 048 576):
 
@@ -7762,7 +7762,7 @@ Measured by a processor call without any card (480×360, `max_pixels` 1 048 576)
 | 40 | 3 472 |
 
 That is, **~87 tokens per frame**; the frames go in pairs, hence ~174 per pair. For
-an hour-long video at 2 frames/s this is 7 200 frames × 87 ≈ 626 thousand tokens — more
+an hour-long video at 2 frames/s this is 7 200 frames × 87 ≈ 626 thousand tokens - more
 than the 458 752 recommended by the model card, because we have higher resolution and frame rate.
 
 ### ⚠️ Open: control of the number of frames
@@ -7785,7 +7785,7 @@ That is, the frames are determined by the LOADER, and it is controlled by the se
 what to control it with is a separate experiment, and without an answer to it, planning an hour-long
 video is impossible: this very number determines both the cost and the temporal resolution.
 
-### Power outage on 04.09 at 17:34 — the autostart chain held
+### Power outage on 04.09 at 17:34 - the autostart chain held
 
 A sudden power cut in the middle of the configuration sweep. After power was restored
 the machine came up by itself and fully: `vllm-qwen.service` active, `gpu-tune` and
@@ -7807,9 +7807,9 @@ A subagent's review of my own edits found a flaw that proved to be not only mine
 a shared one: **fifteen test-machine scripts checked after `gpu-health.sh`
 for code `2`, which it never returns.**
 
-`gpu-health.sh` documents itself directly in its header: "Code 0 — it is fine to work.
-Code 1 — the driver must be restored by a reboot". Code `2` is returned by a DIFFERENT
-script — `vllm-start-retry.sh` (line 57). The confusion came from a line in
+`gpu-health.sh` documents itself directly in its header: "Code 0 - it is fine to work.
+Code 1 - the driver must be restored by a reboot". Code `2` is returned by a DIFFERENT
+script - `vllm-start-retry.sh` (line 57). The confusion came from a line in
 `project notes`, where these two scripts are mentioned in one sentence, and from there
 was copied across all test machines, including the reference `run9b-awq.sh`.
 
@@ -7825,7 +7825,7 @@ Fixed to `-ne 0` in fifteen files; the sixteenth (`queue-agenty.sh`)
 was fixed after the run that was going on it had finished.
 
 
-## 04.09 — agentic modes: one stream with speculation versus four without it
+## 04.09 - agentic modes: one stream with speculation versus four without it
 
 The question for which the instrument was built: does the switch to four
 concurrent streams, needed for the work of subagents, degrade quality? MTP speculation with
@@ -7833,7 +7833,7 @@ multithreading is incompatible, so the choice is between two configurations, not
 between settings.
 
 The matrix: two server configurations; in each, the instrument ran with one client
-and with four. This separates two effects that would otherwise merge into one —
+and with four. This separates two effects that would otherwise merge into one -
 the mode itself and the load.
 
 | configuration | clients | quality | wall time |
@@ -7843,13 +7843,13 @@ the mode itself and the load.
 | 4 slots, without speculation | 1 | 16/18 | 960 s |
 | 4 slots, without speculation | 4 | 15/18 | **411 s** |
 
-**Quality does not depend on the mode.** 15, 15, 16, 15 — on one seed this is
+**Quality does not depend on the mode.** 15, 15, 16, 15 - on one seed this is
 pure noise, and a difference of one task means nothing. That is, the choice of mode is
 a decision about throughput and latency, and NOT about quality. This is exactly the
 answer that was missing: previously there was no means to judge this.
 
 **Throughput.** Four slots with four clients give 411 s versus
-647 s in the production mode — a gain of **1.57×**.
+647 s in the production mode - a gain of **1.57×**.
 
 **Latency of one client.** Here speculation wins, and also noticeably: 650 s versus
 960 s, that is, **1.48×**. This is consistent with the known gain in decode.
@@ -7859,35 +7859,35 @@ mode with FOUR (647 s). That is, switching to streams is worthwhile only when
 the parallelism is actually used; with mostly sequential work
 the production mode is better even during short bursts.
 
-⚠️ **Four slots — not four full windows.** In the startup log: "Maximum
+⚠️ **Four slots - not four full windows.** In the startup log: "Maximum
 concurrency for 262,144 tokens per request: **1.82x**". With a full window
 fewer than two requests fit at once, the rest of the parallelism remains on
 paper. The KV cache meanwhile is 476 369 tokens versus 626 983 in the production mode.
 
-**What follows for subagents.** If agentic sessions really run four at a time
-— take four slots. But for the parallelism to be real,
+**What follows for subagents.** If agentic sessions really run four at a time -
+take four slots. But for the parallelism to be real,
 either the window per request must be smaller than 262144, or the inactive cache must
 be offloaded to RAM. Both levers are checked separately.
 
 ### Instrument: 10 of 18 was an instrument fault, not a model fault
 
 The first run gave 10 successes of 18. Six "failures" had an EMPTY answer
-with 64–1500 tokens spent: the model has a reasoning mode, the server has
+with 64-1500 tokens spent: the model has a reasoning mode, the server has
 a reasoning parser, so the thought goes into `reasoning_content`, and `max_tokens` was
 set for the length of the ANSWER itself. The budget was insufficient to reach it.
-The `tools` group meanwhile gave 100% — there the answer is a tool call, and
+The `tools` group meanwhile gave 100% - there the answer is a tool call, and
 the thought does not get in the way; it was precisely this contrast that revealed the flaw.
 
 After splitting the budget into two numbers (`answer_tokens` + `thinking_budget`) and
 introducing a separate category "did not reach the answer", the same server gives 15 of 18.
-The format rose from 40% to 100%, the long context — from 0% to 100%.
+The format rose from 40% to 100%, the long context - from 0% to 100%.
 
-⚠️ The lesson is broader than this case: **an empty answer with tokens spent — this is
+⚠️ The lesson is broader than this case: **an empty answer with tokens spent - this is
 not a failure of the model but a failure of measurement.** The category "did not reach" should be present in
 any instrument that measures a model with reasoning.
 
 The group of loops remains invariably failed (0 of 3 in three branches of
-four) — and this is already a real property of the model, the same one described in
+four) - and this is already a real property of the model, the same one described in
 the section on the degeneration of long reasoning.
 
 ### Narrow window and prefix cache: parallelism for free
@@ -7915,7 +7915,7 @@ same server:
 | second (warm) | 91 200 tokens | **414 s** |
 
 ⚠️ **This changes the reading of the previous table.** The 411 s figure of the four-slot branch was
-a WARM run — there the instrument had already run before it with one
+a WARM run - there the instrument had already run before it with one
 client. One must compare warm with warm, and in such a comparison the conclusion
 remains valid, but the "cold" cost of the first pass is about 600 s in
 any mode.
@@ -7932,7 +7932,7 @@ assert tokens_per_chunk_int % tokens_per_block == 0
 ```
 
 The script had `"block_size": 784`, while the true KV block size of this model is
-**3040–3088 tokens** (the line "Setting attention block size to N tokens" in the
+**3040-3088 tokens** (the line "Setting attention block size to N tokens" in the
 startup log), and it CHANGES depending on the cache format and window. Hence
 784 was never a multiple of it and could not be.
 
@@ -7949,7 +7949,7 @@ at all (`config.py:67-81`). Setting both at once is forbidden.
 | 4 slots, window 262144, offloading 32 GB | 626 s | 426 s | 91 200 |
 
 The difference is within 2%, and the number of prefix cache hits is **identical down to the token**.
-That is, the offloading path was not engaged even once — and this is expected: it
+That is, the offloading path was not engaged even once - and this is expected: it
 works only when the KV cache on the card overflows and starts evicting
 blocks. The instrument with 18 tasks up to 515 thousand tokens of cache does not even approach this.
 
@@ -7958,7 +7958,7 @@ check requires a load that REALLY evicts: a dozen different prompts
 of 60 thousand tokens each, that is, over 515 thousand in total. Until then the honest wording is:
 the connector now starts, but its benefit has not been measured.
 
-### The number of frames is governed by `max_pixels`, not by the frame rate — and this is a budget for the WHOLE video
+### The number of frames is governed by `max_pixels`, not by the frame rate - and this is a budget for the WHOLE video
 
 Experiment: one server start, six requests with the same 20-second video
 (480×360, 500 frames), each time only one field is changed.
@@ -7989,7 +7989,7 @@ This is the same quantity as `longest_edge` in `video_preprocessor_config.json`
 
 ⚠️ **From this follows a tension that must be resolved for long video.** To
 give the video more frames, `max_pixels` must be raised. But the profiling of the cache
-of the encoder at startup runs on ONE element of maximum size — and
+of the encoder at startup runs on ONE element of maximum size - and
 it was precisely because of it that the engine died at the typical limit of 16 384 tokens. Raising the limit to
 458 752 means profiling on an element five times larger than the one that already
 had killed the engine.
@@ -8003,14 +8003,14 @@ a single image.
 
 The experiment failed at the first attempt, and the cause deserves a separate record. Subagents are
 launched as `MODEL=claude-opus-4-6-thinking agy-agent "…"`. Such a prefix
-puts `MODEL` into the ENVIRONMENT, and all descendants inherit it — including
+puts `MODEL` into the ENVIRONMENT, and all descendants inherit it - including
 `run-vllm-qwen.sh`, where `MODEL` means something entirely different: **the path to the weights**
 (`MODEL=${MODEL:-~/models/Qwen3.8-27B-AWQ}`). The subagent started the server
 with the "model" `claude-opus-4-6-thinking` and got an `OSError`.
 
 The trap sleeps as long as the Gemini quota suffices: the wrapper substitutes the default model
 itself, and `MODEL` does not appear in the environment. It wakes up exactly when
-the model is set explicitly, — that is, on a fallback to the backup.
+the model is set explicitly, - that is, on a fallback to the backup.
 
 Fixed in `agy-agent.sh`: the model choice was moved into its own variable
 `AHY_MODEL`, and `MODEL` from the environment is removed via `unset` before
@@ -8019,7 +8019,7 @@ the launch.
 ### ⚠️ Correction: the ceiling of a vision element is higher than I decided
 
 The sweep on the PRODUCTION 27B (TP=2) showed that the conclusion "vision does not start without
-a size limit" I generalized too early — it holds on the 9B test machine, but not on the
+a size limit" I generalized too early - it holds on the 9B test machine, but not on the
 production model.
 
 | element, tokens | prefill chunk | encoder cache budget | start | KV cache |
@@ -8027,23 +8027,23 @@ production model.
 | 4 096 | 8 192 | 8 192 | ✅ | 258 288 |
 | 8 192 | 8 192 | 8 192 | ✅ | 258 288 |
 | 16 384 | 8 192 | **16 384** (grew by itself) | ✅ | 212 028 |
-| 16 384 | 32 768 | 32 768 | ❌ | — |
+| 16 384 | 32 768 | 32 768 | ❌ | - |
 
 Two conclusions, both important.
 
 **First: the encoder cache budget is not equal to `max_num_batched_tokens`.** In
-the third step the prefill chunk was 8192, and the budget became 16384 — that is, it
+the third step the prefill chunk was 8192, and the budget became 16384 - that is, it
 rises at least to the size of the largest element. Hence the hypothesis that
 the ceiling is set by the prefill chunk is **false**, and my earlier attempt to derive this from
 `config/scheduler.py:239` was incomplete.
 
 **Second: the true limit is the encoder cache budget itself, and it lies between 16 384 and
 32 768.** The fourth step differs from the third ONLY by the prefill chunk
-(which raised the budget to 32768) — and it is precisely this one that did not start.
+(which raised the budget to 32768) - and it is precisely this one that did not start.
 
 ⚠️ **Why 9B behaved differently.** There it was TP=1, one card. The visual tower
 is shared between ranks (`ColumnParallelLinear`/`RowParallelLinear`), so at TP=2
-each card holds half, and at TP=1 — everything. That is why on 9B the profiling at
+each card holds half, and at TP=1 - everything. That is why on 9B the profiling at
 16384 tokens died (0 starts of 4), while on 27B with two cards it
 passes. The symptom is the same, the cause is different.
 
@@ -8056,11 +8056,11 @@ Therefore the automatic limit at `MM=1` remains a reasonable default value: it
 not only insures against the unknown zone, but also returns 46 thousand tokens of KV cache
 (258 288 versus 212 028).
 
-**The ceiling for video in practical units.** 16 384 vision tokens — this is about
+**The ceiling for video in practical units.** 16 384 vision tokens - this is about
 188 frames of 480×360, that is, **roughly one and a half minutes at 2 frames/s** as a single
 element. For a longer video it will have to be cut manually: automatic
 splitting of video into elements is absent in vLLM (checked by a search in
-`vllm/multimodal/video.py`), but several items in one request are allowed —
+`vllm/multimodal/video.py`), but several items in one request are allowed -
 their number is limited by `--limit-mm-per-prompt` and `max_model_len / tokens per element`
 (`encoder_budget.py:166`).
 
@@ -8069,7 +8069,7 @@ their number is limited by `--limit-mm-per-prompt` and `max_model_len / tokens p
 A separate environment `~/whisper-env` (so as not to touch `vllm-env` with
 the patches), `faster-whisper` 1.2.1 on `ctranslate2` 4.8.2, the `small` model in
 8 bits. The script `~/vllm-bench/transcription.py` extracts the track via ffmpeg and
-prints segments with time stamps — exactly what is needed to match with the
+prints segments with time stamps - exactly what is needed to match with the
 time in the video.
 
 Speed on Xeon E5-2699 v3 (36 cores), `small` model:
@@ -8085,11 +8085,11 @@ the video analysis on the cards with a margin. Four to eight threads are enough:
 only the CPU time grows, not the speed.
 
 `large-v3-turbo` will take 1.51 GB; by estimate it will remain faster than real time
-(about 35–50 s per minute of audio), but it will consume noticeably more CPU.
+(about 35-50 s per minute of audio), but it will consume noticeably more CPU.
 
 ⚠️ **Quality in Ukrainian is NOT verified, and the subagent's report here was too
 optimistic.** The check was done in a closed loop "synthesis espeak-ng ->
-recognition", and the engine indeed identified the language as Ukrainian with confidence 1.00 —
+recognition", and the engine indeed identified the language as Ukrainian with confidence 1.00 -
 but the text itself came out distorted:
 
 ```
@@ -8103,12 +8103,12 @@ on a measurement **on a real recording**, and this remains up to the user.
 
 ### Long video: 90 seconds as one element, splitting works, timing does not
 
-A video of 90 seconds, 480×360, six fifteen-second segments with digits 1–6,
+A video of 90 seconds, 480×360, six fifteen-second segments with digits 1-6,
 limit `max_pixels = 16 777 216`.
 
-**The whole video as one element — 3 correct answers of 3.** 8 752 tokens
+**The whole video as one element - 3 correct answers of 3.** 8 752 tokens
 of prompt, that is, **97 frames, or 1.1 frames/s**. The most revealing answer: "number 4
-appears at the 46th second" against the true interval of 45–60 s.
+appears at the 46th second" against the true interval of 45-60 s.
 
 **Splitting into two `video_url` elements in one request works** and bypasses
 the ceiling of one element: 15 674 tokens, that is, twice as many frames as fit into
@@ -8118,7 +8118,7 @@ one. The order of the numbers and their count are correct.
 the question about number 4 the model answered "at the 15th second". This is CORRECT for
 the second segment, whose own time starts from zero: 45 + 15 = 60. The model
 answered exactly what it saw. The time shift between segments must be done by the system
-that supplies them, — either shifting the time stamps itself, or writing in the prompt from which
+that supplies them, - either shifting the time stamps itself, or writing in the prompt from which
 second each segment begins.
 
 ### Refinement of the formula: video has half as many tokens as an image
@@ -8135,9 +8135,9 @@ Check: 16 777 216 / 172 800 = 97 frames; 97 × 87 ≈ 8 439 tokens plus
 text = 8 752. Matches.
 
 **The practical consequence:** to reach the ceiling of an element of 16 384 tokens, for
-VIDEO the limit may be set twice as large — about 33.5 million pixels. This will give
+VIDEO the limit may be set twice as large - about 33.5 million pixels. This will give
 about 194 frames as one element, that is, **about three minutes at 1 frame/s**
-or one and a half at 2 frames/s. With four elements per request — up to a quarter of an hour.
+or one and a half at 2 frames/s. With four elements per request - up to a quarter of an hour.
 An hour-long video will require several requests and its own stitching of the answers.
 
 ### ⚠️ The doubled limit for video does not work: the element is rejected by the encoder cache
@@ -8172,9 +8172,9 @@ that the limit can be raised: another quantity is what limits it.
 
 **The measured working range** (not the derived one):
 
-* one element at `max_pixels = 16 777 216` — **97 frames for 90 seconds**
+* one element at `max_pixels = 16 777 216` - **97 frames for 90 seconds**
   (1.1 frames/s), 3 correct answers of 3, time named to the accuracy of a second;
-* several `video_url` elements in one request — multiply this number;
+* several `video_url` elements in one request - multiply this number;
 * ⚠️ the time in each segment starts from zero, the shift is done by the system.
 
 ### Offloading the cache to RAM: 12 times on repeated work
@@ -8183,7 +8183,7 @@ The previous measurement showed nothing, and the cause was in the instrument: th
 tasks did not approach a cache of half a million tokens, so eviction
 did not occur and offloading was not engaged at all.
 
-Here the condition was created deliberately: the cache was reduced (window 32768, `UTIL` 0.75 —
+Here the condition was created deliberately: the cache was reduced (window 32768, `UTIL` 0.75 -
 **67 463 tokens**), and the load was composed of six different prompts of ~30 thousand
 tokens each, that is, **181 112 tokens versus 67 thousand of cache**. Each prompt is guaranteed
 to be evicted before its turn comes a second time. Two passes in a row, the pair
@@ -8195,7 +8195,7 @@ differs ONLY by offloading.
 | offloading 32 GB | 342 s | **28 s** | 0 of 362 224 | **170 240** |
 
 **Repeated work sped up 12 times** (339 -> 28 s). The first pass
-is identical to the second within a second — the connector costs nothing as long as there is nothing to return.
+is identical to the second within a second - the connector costs nothing as long as there is nothing to return.
 
 ⚠️ The control shows how merciless the eviction without offloading is: **zero
 hits on 362 thousand requests**. That is, without RAM the repeated pass pays the full
@@ -8207,7 +8207,7 @@ cost of prefill, no matter how much memory there is on the host.
 ⚠️ **The cost: the connector itself eats video memory.** The first attempt at this pair did not
 start at all: with a window of 65536 and `UTIL` 0.72, after the connector only
 0.39 GiB remained versus the 0.67 needed ("To serve at least one request with the model's
-max seq len"). Therefore the window was narrowed to 32768 for BOTH branches — the pair must differ
+max seq len"). Therefore the window was narrowed to 32768 for BOTH branches - the pair must differ
 only by offloading.
 
 **What this means for agentic work.** Precisely this case was the goal: several
@@ -8215,7 +8215,7 @@ subagents with long similar prompts that do not fit in the cache on the cards
 at the same time. Until now offloading looked unnecessary only because we measured it
 where the cache did not overflow.
 
-## 05.09.2026 — the fused GDN kernel: the measurement declared invalid
+## 05.09.2026 - the fused GDN kernel: the measurement declared invalid
 
 The "engine" step of the plan `plan-video-agents.md` has been started. The kernel
 `fused_gdn_decode_post_conv_mtp` (HIP extension,
@@ -8229,7 +8229,7 @@ of `QwenGatedDeltaNetAttention` was checked against `git HEAD` (104 methods).
 **The end-to-end measurement, however, is invalid.** The dispatcher
 `_can_use_fused_gdn_mtp_decode` (`qwen_gdn_linear_attn.py:1987`) requires
 `attn_metadata.num_spec_decodes > 0` and `spec_sequence_masks is not None`, that is,
-the path exists ONLY under speculative decoding — as the name of the kernel itself indicates.
+the path exists ONLY under speculative decoding - as the name of the kernel itself indicates.
 Both branches of the 9B test machine were started with `speculative_config=None`, so the kernel
 did not fire even once:
 
@@ -8254,14 +8254,14 @@ weights: `Qwen3.5-9B-AWQ-asym/model_mtp.safetensors` and
 `Qwen3.8-27B-AWQ/model-mtp.safetensors`, so the fast 9B test machine is suitable.
 The step was stopped upon exhaustion of the `agy` quota.
 
-## 05.09.2026 — fused GDN kernel: +6% of pure decode, zero end to end
+## 05.09.2026 - fused GDN kernel: +6% of pure decode, zero end to end
 
 The "engine" step is closed. The kernel `fused_gdn_decode_post_conv_mtp` (HIP extension,
 built via `torch.utils.cpp_extension.load` and cached) fuses the update
 of the delta rule with gated normalization, saving one kernel launch per layer.
 The flag `VLLM_ROCM_GDN_FAST_DECODE`, default value 0.
 
-⚠️ **The path exists ONLY under speculation** — the dispatcher requires `num_spec_decodes > 0`.
+⚠️ **The path exists ONLY under speculation** - the dispatcher requires `num_spec_decodes > 0`.
 A measurement without MTP measures the baseline twice (see the entry above about the invalid measurement).
 
 **Speed (27B, TP=2, MTP n=2, three runs per branch with alternation).**
@@ -8278,11 +8278,11 @@ tens of thousands of tokens, the kernel gives nothing; it matters only where lon
 generation on a short request.
 
 ⚠️ **The price of the first call.** The branch with the fused kernel systematically has a larger
-time to first token: 2.31–2.43 versus 2.13–2.14 s. The difference is stable.
+time to first token: 2.31-2.43 versus 2.13-2.14 s. The difference is stable.
 
 ⚠️ **The instrument was lying, and this is worth remembering.** The first protocol counted tokens/s as
 `300/total_time`, that is, TOGETHER with the time to first token, and gave "+1.48%".
-On a long context the same script counted without TTFT — as a result it came out
+On a long context the same script counted without TTFT - as a result it came out
 physically impossible: decode on 20 thousand tokens (46 tokens/s) supposedly faster than on
 twenty-seven (39.7). Both quantities must be of one nature.
 
@@ -8292,7 +8292,7 @@ On 9B (24 GDN layers) the change was identical, on 27B (48 layers) the change of
 of addition in fp16 flips the argmax on close logits.
 
 **Quality: no difference is visible.** A paired comparison on 12 cases (a poem in Ukrainian
-and synthetic prompts, indicators — repeats and periodicity): baseline 4 degenerations
+and synthetic prompts, indicators - repeats and periodicity): baseline 4 degenerations
 of 12, the fused kernel 5 of 12. Fisher's exact test gives **p = 1.000**; only
 two degenerations from seven different seeds coincide, that is, this is a resampling of the same frequency.
 To detect a small difference, about a hundred runs per branch are needed.
@@ -8302,11 +8302,11 @@ the output is not identical, and the instrument's resolution is insufficient to
 exclude a small quality loss. The flag remains at default 0; to enable it
 with one line, if fast decode on short requests is needed.
 
-**Where the rest of the decode step goes.** The kernel saves ~15 µs per layer — exactly
+**Where the rest of the decode step goes.** The kernel saves ~15 µs per layer - exactly
 the launch cost of a small operation on this hardware. The rest is limited by the
 memory bandwidth when reading the weights, that is, the direction of GDN fusion is exhausted.
 
-## 05.09.2026 — production mode "agentic-4" and the 4 versus 8 bit matrix
+## 05.09.2026 - production mode "agentic-4" and the 4 versus 8 bit matrix
 
 The production mode was switched to the configuration for subagent work: window **262144**,
 **four** concurrent streams, offloading of the cache to RAM (32 GB), **vision
@@ -8329,12 +8329,12 @@ of memory profiling, not a consequence of the edits.
    the start with 64 GB failed with "Insufficient space in /dev/shm: 65513 MiB required,
    23337 MiB free". That is, **a second restart of the production mode with offloading simply would not
    have started**. Cleanup of orphans (those not held by any process) was added to
-   `run-vllm-qwen.sh` at STARTUP — so it survives both an emergency crash and
+   `run-vllm-qwen.sh` at STARTUP - so it survives both an emergency crash and
    a power outage.
 2. ⚠️ **The default cache format in the script was int8**, although the project notes state
    int4. Because of this, the connector-cost test silently measured a cache twice as costly.
    Fixed to `int4_per_token_head`.
-3. ⚠️ **`MM` and `MAXPIX` were not passed to the unit** — vision in the installed SERVICE would not
+3. ⚠️ **`MM` and `MAXPIX` were not passed to the unit** - vision in the installed SERVICE would not
    be enabled at all, although it worked in a manual launch. Added to
    `run-int4-mtp.sh`.
 
@@ -8349,7 +8349,7 @@ branches, in each branch the first run is a warm-up and is not included in the t
 | int4 | 4 | 15/18 | **409 s** |
 
 **There is no difference either in quality or in speed.** The times coincide within 2.4% on
-one client and 0.7% on four. The quality gave 15, 15, 16, 15 — the same
+one client and 0.7% on four. The quality gave 15, 15, 16, 15 - the same
 pattern as the matrix of agentic modes of 04.09, that is, one task out of eighteen
 floats independently of quantization. Four clients give 1.73× in both branches.
 
@@ -8361,7 +8361,7 @@ This is the prefix cache, and without warm-up it would measure itself instead of
 
 ---
 
-## 08.09.2026 — IQ3_S in production: three kernels, no gain, and the limit turned out to be in the group
+## 08.09.2026 - IQ3_S in production: three kernels, no gain, and the limit turned out to be in the group
 
 The previous handover of the work
 named the fp16 unpacking traffic of IQ3_S as the bottleneck and proposed
@@ -8369,7 +8369,7 @@ porting the MMQ kernel of llama.cpp. Both claims were checked, the first **refut
 
 ### Instrument: paired measurement of prefill
 
-`~/vllm-bench/util097.sh` — stop via `vllm-off.sh`, check
+`~/vllm-bench/util097.sh` - stop via `vllm-off.sh`, check
 `gpu-health.sh` (code **0 or 1**, not 2), service start, waiting for the port,
 then `bench.py` on 300/2300/5900/19600 tokens. The AWQ and IQ3_S numbers were taken one
 after another on the same day, on the same test machine.
@@ -8378,37 +8378,37 @@ after another on the same day, on the same test machine.
 |---|---:|---:|---:|
 | 300 | 656.2 | 247.8 | 0.38× |
 | 2 300 | 753.0 | 446.5 | 0.59× |
-| 5 900 | — | 491.6 | |
-| 19 600 | — | 417.6 | |
+| 5 900 | - | 491.6 | |
+| 19 600 | - | 417.6 | |
 
 The numbers of the handover are confirmed to within ~4%.
 
 ### Refutation of the diagnosis
 
-Layer profiling showed: **unpacking — 0.90 ms of 79.7 ms, that is, 1.1%**
+Layer profiling showed: **unpacking - 0.90 ms of 79.7 ms, that is, 1.1%**
 of the layer time. The fp16 traffic is not the bottleneck, and fusing the unpacking into the GEMM
-cannot gain by definition — there is no ceiling there.
+cannot gain by definition - there is no ceiling there.
 
 The true limit is **the group size**. IQ3_S has its own scale for every 32 weights,
-AWQ — for 128. Four times more frequent scales mean four times more
+AWQ - for 128. Four times more frequent scales mean four times more
 loads and a broken pipeline, and this is a property of the FORMAT, not of the implementation.
 
 ### Three kernels, all correct, none faster
 
 1. **MMQ in the style of llama.cpp** (branch `mmq-iq3s`, commit `90ec907`).
-   A new loader modeled on `Q6_K` — copying the current one from llama.cpp
+   A new loader modeled on `Q6_K` - copying the current one from llama.cpp
    did not work, the template signatures are incompatible. Layout of `block_iq3_s` (110 B):
    `d` @0, `qs[64]` @2, `qh[8]` @66, `signs[32]` @74, `scales[4]` @106.
-   End to end: 386.7 / 398.3 / 324.8 tokens/s — **worse than the current path**.
+   End to end: 386.7 / 398.3 / 324.8 tokens/s - **worse than the current path**.
    ⚠️ Along the way a separate defect was found: the `switch` in `ggml_mul_mat_a8` had no
    `default`, so an unsupported type **silently returned zeros** (Y is taken from
-   `new_zeros`). `STD_TORCH_CHECK` was added — precisely it, because `TORCH_CHECK`
+   `new_zeros`). `STD_TORCH_CHECK` was added - precisely it, because `TORCH_CHECK`
    is not available under the headers of the stable ABI.
 2. **W3A8 with group 32** (Triton, in the style of our W4A8 for AWQ). The error
-   of the output 0.536% — the same as in `Q6_K`, that is, the kernel is correct.
+   of the output 0.536% - the same as in `Q6_K`, that is, the kernel is correct.
    102.8 ms versus 45.8 for the current path: **0.45×**.
 3. **W3A8 per superblock** (one scale per 256 weights). 36.05 ms versus 45.76,
-   that is, 1.27× — but the error grows to 1.019%, almost twofold. The gain was bought
+   that is, 1.27× - but the error grows to 1.019%, almost twofold. The gain was bought
    by precisely that from which the format protects.
 
 All three remained in the code behind switches (disabled by default). The branch `mmq-iq3s`
@@ -8418,8 +8418,8 @@ was merged into `main` of the plugin by fast-forward; it was not pushed to `orig
 
 Writing the unpacked weight at once as `[K, N]` instead of transposing it in the GEMM
 (`VLLM_GGUF_KN_MIN`, default **8192**). ⚠️ The first measurement promised +24% on all
-layers — and was **false**: the shapes were taken for TP=1. On the real TP=2 shapes
-the gain is only on `ffn_down` at M=8192 (+19…24%), while at M=2048–4096 this is
+layers - and was **false**: the shapes were taken for TP=1. On the real TP=2 shapes
+the gain is only on `ffn_down` at M=8192 (+19…24%), while at M=2048-4096 this is
 a loss. Hence the high threshold too. This is once again the same lesson: first check
 the instrument.
 
@@ -8428,21 +8428,21 @@ the instrument.
 **`num_stages≥2` is mandatory for int8-GEMM.** The rule "one stage everywhere",
 learned on the attention kernels, is reversed here: the first version of W3A8 with one
 stage and scales inside the loop gave 388 ms, with `tl.static_range(G)` and
-two stages — 208 ms, and on superblocks — 36 ms. The one-stage rule
+two stages - 208 ms, and on superblocks - 36 ms. The one-stage rule
 applies precisely to ATTENTION.
 
 **The ceiling of `UTIL` is 0.978, and it is hardware.** `UTIL=0.99` broke the start
 deterministically (`vllm/v1/worker/utils.py:454`, BEFORE the weights are loaded):
 the display is attached to card 0, the desktop holds ~0.35 GiB, free 15.63 of
-15.98 GiB versus the required 15.82. `UTIL` does not affect speed at all —
+15.98 GiB versus the required 15.82. `UTIL` does not affect speed at all -
 all prefill points at 0.95 and 0.97 are within the noise of ~4%; the gain is only in the cache:
 **673 681 tokens** versus the 262144 window, that is, 2.57×.
 
 **`Restart=on-failure` without a limit cost hours of downtime.** `vllm-service.sh`
-makes five attempts of its own; systemd stacked another five restarts on top —
+makes five attempts of its own; systemd stacked another five restarts on top -
 25 model loads in a row on an error that could never pass. Added
-`StartLimitIntervalSec=3600` / `StartLimitBurst=2`, and in `--start`/`--restart`
-— `systemctl reset-failed`, so that a manual start would not run into the same limit.
+`StartLimitIntervalSec=3600` / `StartLimitBurst=2`, and in `--start`/`--restart` -
+`systemctl reset-failed`, so that a manual start would not run into the same limit.
 Test machines that start the service now stop it themselves on the failure branch.
 
 *(Section removed: the author's local client setup, not related to the engine.)*

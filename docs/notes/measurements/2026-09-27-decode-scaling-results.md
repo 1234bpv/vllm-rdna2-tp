@@ -1,6 +1,6 @@
 # Decode scaling: summary of the 25.09 plan, checked 27.09.2026
 
-Experiments E1–E6 are completed; this report is E7. Completion of the study does not
+Experiments E1-E6 are completed; this report is E7. Completion of the study does not
 mean that all thresholds are reached. **Ts1, Ts4, Ts7, Ts10 are not reached**;
 Ts2 has a historical check with a limitation of comparability. The default attention
 remains Triton, HIP is available only with an explicit switch. There are no new
@@ -13,8 +13,8 @@ skinny changes or fusions. The production service was not enabled.
 | Ts1: PP=3, 3/4 streams | 4 streams 22.8; need ≥27/30 | 125k: 25.273/26.383, token_ids_v2; the 2+1+1 cap is implemented | **Not reached**; the cap alone did not remove the ceiling |
 | Ts2: PP=3, 1/2 without regression | 10.47/21.1, tolerance −3% | E5.1 10.31/20.80, historically within tolerance; E5.4 11.961/24.309 already with changed attention and split | Historically passed; E5.4 is not a clean pair for the cap's contribution |
 | Ts3: attention+reduce 125k | ≤1.0 ms PP, ≤0.6 TP | HIP 0.530911/0.319325 ms; in the same pair Triton 1.368466/0.750552 | Passed, ×2.578/×2.350; 66/66 numerical checks |
-| Ts4: TP=2, 1/4 long | ≥+25/+50% over this day's base | 25.101→30.506 (+21.533%); 48.809→74.216 (+52.054%) | **Not reached on one**; do not enable HIP by default |
-| Ts5: quality | PPL≤0.2%, coherence | mean PPL +0.062%, long 2.8293→2.8283; 12 texts coherent, repeats of each kernel exact | These criteria are passed on the samples; PPL measures prefill, completed answers/broad decode quality are not proven |
+| Ts4: TP=2, 1/4 long | ≥+25/+50% over this day's base | 25.101->30.506 (+21.533%); 48.809->74.216 (+52.054%) | **Not reached on one**; do not enable HIP by default |
+| Ts5: quality | PPL≤0.2%, coherence | mean PPL +0.062%, long 2.8293->2.8283; 12 texts coherent, repeats of each kernel exact | These criteria are passed on the samples; PPL measures prefill, completed answers/broad decode quality are not proven |
 | Ts6: short TP=2 | ≥−2% at 1/4 | +0.816/+1.066% at 300 tokens | Passed |
 | Ts7: PP N=2≈30 ms | breakdown + model ≤5% | GPU graph 29.985/27.694/32.047 ms broken down; deferred part: GPU ≤0.91%, CPU up to 5.94% | **Not fully reached**; the CPU model is outside 5% |
 | Ts8: capacity 24/24/16 | ≥350 blocks, without padding | first start 316, repeat 374 at UTIL=0.93, without padding | Passed on the repeat; a different non-KV peak documented |
@@ -89,15 +89,15 @@ Fork `gfx1030-live`, HEAD `e7e3cfe81a`:
    separated the decode graph. CPU/GPU overlap, the claim about the
    synchronicity of hipGraphLaunch was withdrawn; the full model is still inexact.
 7. A reboot interrupted the first E5.3 at 4 with SIGTERM/143; it was not counted.
-   The completed 6 were not repeated. The capacity 316→374 is explained by the measured
-   non-KV 8.84→7.75 GiB; cold compilation is a hypothesis, not proof that
+   The completed 6 were not repeated. The capacity 316->374 is explained by the measured
+   non-KV 8.84->7.75 GiB; cold compilation is a hypothesis, not proof that
    a reboot is needed for capacity.
 8. E5.4 was left on Triton, because E4 is not passed. Server groups are limited
    by timeout 3540 with a proper stop; nine streams were not tried.
 9. The historical qkv4096 does not equal the actual gated qkv 7168.
    A gain of 40.4% in time on the old shape was not counted towards Ts10. The first
    isolated graph instrument kept the old stream and measured an empty
-   graph — its times were discarded. In v2 the stream is taken during capture,
+   graph - its times were discarded. In v2 the stream is taken during capture,
    the replay must overwrite NaN; v2 is the proof.
 10. A separate TP acceptance of skinny and the implementation of fusions were not launched:
     there is no candidate change with the required gain. These are conditional steps
@@ -105,7 +105,7 @@ Fork `gfx1030-live`, HEAD `e7e3cfe81a`:
 
 ## Evidence and final decision
 
-* [E3–E4, exact pair and quality](2026-09-27-decode-continuation.md).
+* [E3-E4, exact pair and quality](2026-09-27-decode-continuation.md).
 * [PP components and the limit of the model](2026-09-27-pp-step-cost.md).
 * [Capacity and long 4/6](2026-09-27-pp-capacity.md).
 * [Full PP matrix](2026-09-27-pp-final-matrix.md).

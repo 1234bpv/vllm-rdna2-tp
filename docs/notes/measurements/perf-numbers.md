@@ -76,7 +76,7 @@ the schema `docs/specs/measurement-schema.md`.)
 
 ---
 
-## Why int4, not int8 (21.08 → 31.08)
+## Why int4, not int8 (21.08 -> 31.08)
 
 **The bottleneck of agent work is prefill, not decode.** The Claude Code prompt in
 a developed session grows to 60 thousand tokens.

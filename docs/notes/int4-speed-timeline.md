@@ -21,7 +21,7 @@ test server; each row is a separate server launch.
 | + BLOCK_M 32 on prefill only | 1319.5 | 1161.2 | 1000.5 | 759.2 | 73.6 | 59.5 | 8.530e-09 |
 | + P·V in int8, BLOCK_M by heads | 1342.6 | 1267.1 | 1096.3 | 878.9 | 73.1 | 60.9 | 6.211e-09 |
 
-## The same state measured twice — how much the drift costs
+## The same state measured twice - how much the drift costs
 
 | run | 8.8 thousand | 18 thousand | 37 thousand | 74 thousand | decode 0 | decode 32k | b |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -57,20 +57,20 @@ divides the work equally, so the slower card sets the pace.
 
 Three conclusions.
 
-**Prefill scales almost ideally — 1.8× out of a possible 2×.** That is 90%
+**Prefill scales almost ideally - 1.8× out of a possible 2×.** That is 90%
 efficiency on a machine WITHOUT P2P between the cards, where collectives go through
-the host. The quadratic term, that is, attention itself, scales even better —
+the host. The quadratic term, that is, attention itself, scales even better -
 1.93×: it is divided by heads and needs almost no exchange.
 
-**Decode scales half as well — 1.44–1.51×.** It is limited by memory
+**Decode scales half as well - 1.44-1.51×.** It is limited by memory
 bandwidth (84% of peak, see `docs/pipeline-int4-w4a8.md` §2.3), not by
 computation, so two cards give double bandwidth only ideally; the
 difference is eaten by the all-reduce across ranks on every layer and by the twice narrower grid of
 workgroups.
 
 **The cache grows not twofold but threefold.** On one card the weights eat 6 GB out of 16,
-on two — 3 GB out of 16 each, so 22.6 GB remain for the cache against 7.5.
-In practice that is 747 881 tokens against 2 259 064 — both with a large margin over the
+on two - 3 GB out of 16 each, so 22.6 GB remain for the cache against 7.5.
+In practice that is 747 881 tokens against 2 259 064 - both with a large margin over the
 window 98304.
 
 ⚠️ **When one card is better.** Divergence of sampling between the ranks with TP=2 is a
@@ -81,11 +81,11 @@ more expensive.
 
 ## What follows from this
 
-* **Over two days prefill at 74 thousand tokens grew 2.65 times** (332.1 → 878.9 tokens/s), decode at 32 thousand — by 47% (41.5 → 60.9 tokens/s).
-* **Against yesterday's best state — +15.8% on prefill** (759.2 → 878.9) and +2.4% on decode. The whole gain came from the P·V product in integers.
-* **The quadratic term decreased 5.01 times** (3.114e-08 → 6.211e-09), and it is what determines the price of a long prompt. By the fit at window 163840 this is 172 → 590 tokens/s (yesterday it was 480).
-* **Against the int8 cache on which the production service runs — 1.64 times on prefill** (534.8 → 878.9) with a twice smaller cache; on decode at 32 thousand 57.1 → 60.9.
+* **Over two days prefill at 74 thousand tokens grew 2.65 times** (332.1 -> 878.9 tokens/s), decode at 32 thousand - by 47% (41.5 -> 60.9 tokens/s).
+* **Against yesterday's best state - +15.8% on prefill** (759.2 -> 878.9) and +2.4% on decode. The whole gain came from the P·V product in integers.
+* **The quadratic term decreased 5.01 times** (3.114e-08 -> 6.211e-09), and it is what determines the price of a long prompt. By the fit at window 163840 this is 172 -> 590 tokens/s (yesterday it was 480).
+* **Against the int8 cache on which the production service runs - 1.64 times on prefill** (534.8 -> 878.9) with a twice smaller cache; on decode at 32 thousand 57.1 -> 60.9.
 
-⚠️ **How much of this can be trusted.** Two runs of the SAME build on different days diverged by 1.9% (717.7 against 731.2) — this is drift of the test machine: card temperature, state of the compiled graph cache, order of runs. So cross-day comparisons here are good only for large numbers; each individual change was checked A/B within one run, in rotation, with the median.
+⚠️ **How much of this can be trusted.** Two runs of the SAME build on different days diverged by 1.9% (717.7 against 731.2) - this is drift of the test machine: card temperature, state of the compiled graph cache, order of runs. So cross-day comparisons here are good only for large numbers; each individual change was checked A/B within one run, in rotation, with the median.
 
 ⚠️ **These numbers do NOT concern the production service.** It runs on `int8_per_token_head` (the lower table) and on 27B, not 9B. The int8 path goes through the unified kernel, so none of the listed changes touched it. Carrying P·V in int8 over there is a separate job: V there is also integer.
