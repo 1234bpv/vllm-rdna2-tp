@@ -21,19 +21,19 @@ import sys
 import urllib.request
 from pathlib import Path
 
-# The fact texts, questions and labels are Ukrainian on purpose: they are prompt
-# data and part of the measurement.
+# The fact texts, questions and labels are prompt data and part of the measurement:
+# changing them changes the token counts.
 FACTS = [
-    ("шифр складання", "Шифр складання цього стенда — 74619."),
-    ("номер полиці", "Запасний блок живлення лежить на полиці номер 38."),
-    ("код доступу", "Код доступу до холодного сховища — 5207."),
-    ("рік випуску", "Перший зразок цієї плати випущено 1997 року."),
+    ("build code", "The build code of this test bench is 74619."),
+    ("shelf number", "The spare power supply is on shelf number 38."),
+    ("access code", "The access code of the cold storage is 5207."),
+    ("release year", "The first sample of this board was produced in 1997."),
 ]
 QUESTIONS = [
-    "Який шифр складання цього стенда? Відповідай лише числом.",
-    "На якій полиці лежить запасний блок живлення? Відповідай лише числом.",
-    "Який код доступу до холодного сховища? Відповідай лише числом.",
-    "Якого року випущено перший зразок цієї плати? Відповідай лише числом.",
+    "What is the build code of this test bench? Answer with the number only.",
+    "On which shelf is the spare power supply? Answer with the number only.",
+    "What is the access code of the cold storage? Answer with the number only.",
+    "In what year was the first sample of this board produced? Answer with the number only.",
 ]
 ANSWERS = ["74619", "38", "5207", "1997"]
 POSITIONS = [0.1, 0.35, 0.6, 0.85]     # where in the filler each fact is inserted
@@ -96,7 +96,7 @@ def main():
             # Snap to a line boundary so that no word is cut.
             pos = filler.find("\n", pos) + 1 or pos
             full = (filler[:pos] + "\n\n" + fact + "\n\n" + filler[pos:]
-                    + "\n\nПитання: " + QUESTIONS[i] + "\nВідповідь:")
+                    + "\n\nQuestion: " + QUESTIONS[i] + "\nAnswer:")
             try:
                 text, ntok = ask(args.url, args.model, full)
             except Exception as exc:

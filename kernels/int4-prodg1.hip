@@ -1,27 +1,27 @@
-// Ядро W4A4 у БОЙОВОМУ форматі vLLM: ваги asymmetric pack-quantized,
-// напівбайти БЕЗЗНАКОВІ (0..15), нульові точки на групу.
+// W4A4 kernel in the PRODUCTION format of vLLM: asymmetric pack-quantized weights,
+// UNSIGNED nibbles (0..15), zero points per group.
 //
-// Математика. Активація x = (a' - 8)*sa, де a' беззнакове 0..15.
-// Вага W = (q - zp)*sw. Тоді для групи:
+// Math. Activation x = (a' - 8)*sa, where a' is unsigned 0..15.
+// Weight W = (q - zp)*sw. Then for a group:
 //   S x*W = sa*sw*[ udot8(a', q) - zp*Sa' + (8*zp*G - 8*Sq) ]
-// ⚠️ ВАРІАНТ ІЗ ГРУПОВИМИ МАСШТАБАМИ АКТИВАЦІЙ (sa на групу зі 128, а не на
-// рядок). Причина: замір 01.09 показав, що масштаб на весь рядок дає
-// перплексію 168,7 проти 6,66 — один канальний викид серед 5 120 значень
-// піднімає sa так, що решта падає у перший-другий рівень із шістнадцяти.
-// Підміна з масштабом на групу дала 8,15, тобто у двадцять разів краще.
+// ⚠️ VARIANT WITH PER-GROUP ACTIVATION SCALES (sa per group of 128, not per
+// row). Reason: a measurement on 01.09 showed that a scale for the whole row gives
+// perplexity 168.7 against 6.66: one channel outlier among 5120 values
+// raises sa so much that the rest fall into the first or second level out of sixteen.
+// Substituting a per-group scale gave 8.15, that is, twenty times better.
 //
-// Наслідок для арифметики: sa тепер залежить від ГРУПИ, тож його не можна
-// винести за цикл, і згорнути поправку в один вектор D[n] теж не можна. Замість
-// D зберігаємо E[n][g] = 8*zp[n][g]*G - 8*Sq[n][g] (та сама форма, що у sw і
-// zp), а накопичення стає
+// Consequence for the arithmetic: sa now depends on the GROUP, so it cannot be
+// moved out of the loop, and the correction cannot be folded into one vector D[n]. Instead
+// of D we store E[n][g] = 8*zp[n][g]*G - 8*Sq[n][g] (the same shape as sw and
+// zp), and the accumulation becomes
 //   fout += sa[m][g] * sw[n][g] * (udot8(a',q) - zp[n][g]*Sa'[m][g] + E[n][g])
-// і в кінці C = fout, без жодного множення. Ціна — два додаткові масиви в LDS
-// (+3 072 Б) і одне множення на елемент на групу.
+// and at the end C = fout, without any multiplication. The price is two extra arrays in LDS
+// (+3072 B) and one multiplication per element per group.
 //
-// ⚠️ Порядок напівбайтів усередині слова не має значення, доки він ОДНАКОВИЙ
-// в активаціях і вагах: добуток підсумовує всі вісім позицій. Тому
-// перемішування exllama, у якому лежать бойові ваги, переупаковувати НЕ треба
-// — досить пакувати активації так само.
+// ⚠️ The order of nibbles within a word does not matter as long as it is THE SAME
+// in activations and weights: the product sums all eight positions. So the
+// exllama shuffle of the production weights does NOT need repacking;
+// it is enough to pack the activations the same way.
 #include <hip/hip_runtime.h>
 #include <cstdio>
 #include <cstdlib>
@@ -35,13 +35,13 @@ typedef int int4v __attribute__((ext_vector_type(4)));
 
 template <int BM, int BN, int TM, int TN>
 __global__ __launch_bounds__(256) void gemm_prodg1(
-    const int* __restrict__ A,     // [M, K/8] беззнакові напівбайти a'
-    const int* __restrict__ B,     // [N, K/8] беззнакові напівбайти q
-    const float* __restrict__ SAp, // [M, NG] суми a' по групі
-    const float* __restrict__ Sw,  // [N, NG] масштаби ваг
-    const float* __restrict__ Zp,  // [N, NG] нульові точки
-    const float* __restrict__ E,   // [N, NG] поправка 8*zp*G - 8*Sq
-    const float* __restrict__ Sa,  // [M, NG] масштаб активацій на групу
+    const int* __restrict__ A,     // [M, K/8] unsigned nibbles a'
+    const int* __restrict__ B,     // [N, K/8] unsigned nibbles q
+    const float* __restrict__ SAp, // [M, NG] sums of a' over the group
+    const float* __restrict__ Sw,  // [N, NG] weight scales
+    const float* __restrict__ Zp,  // [N, NG] zero points
+    const float* __restrict__ E,   // [N, NG] correction 8*zp*G - 8*Sq
+    const float* __restrict__ Sa,  // [M, NG] activation scale per group
     float* __restrict__ C, int M, int N, int K) {
   const int K8 = K / 8, NG = K / GS;
   const int tid = threadIdx.x;
@@ -52,15 +52,15 @@ __global__ __launch_bounds__(256) void gemm_prodg1(
   const int PA = BM * 2 * WORDS / nthr, PB = BN * 2 * WORDS / nthr;
   const int W4 = 2 * WORDS / 4, rowsA = nthr / W4;
 
-  // ⚠️ sA і суми активацій — ОДИНАРНІ буфери, sB і масштаби ваг — подвійні.
-  // Заміряно 01.09: одинарний sA дає 54,8 ТОпс проти 52,1 (+5,2%, розкид
-  // 0,15%), хоч зайнятість НЕ змінюється — вона й далі 1 блок на CU. Виграш
-  // не від зайнятості, а від простішої адресації: зникає доданок cur*BM*34
-  // в кожному читанні sA (регістрів 146 замість 148).
-  // ⚠️ Одинарними ОБИДВА робити НЕ можна: LDS падає до 27 648 Б і зайнятість
-  // подвоюється до 4 хвиль/SIMD, але швидкість валиться до 32,8 ТОпс.
-  // ⚠️ Доповнення рядків (+2) прибирати НЕ можна: без нього 11,2 ТОпс,
-  // тобто конфлікти банків дорожчі за все інше разом.
+  // ⚠️ sA and the activation sums are SINGLE buffers, sB and the weight scales are double.
+  // Measured on 01.09: a single sA gives 54.8 TOPS against 52.1 (+5.2%, spread
+  // 0.15%), although occupancy does NOT change, it stays at 1 block per CU. The gain
+  // comes not from occupancy but from simpler addressing: the term cur*BM*34 disappears
+  // from every read of sA (146 registers instead of 148).
+  // ⚠️ BOTH must NOT be made single: LDS drops to 27648 B and occupancy
+  // doubles to 4 waves/SIMD, but the speed falls to 32.8 TOPS.
+  // ⚠️ The row padding (+2) must NOT be removed: without it 11.2 TOPS,
+  // that is, bank conflicts cost more than everything else together.
   __shared__ __align__(8) int sA[BM][2 * WORDS + 2];
   __shared__ __align__(8) int sB[2][BN][2 * WORDS + 2];
   __shared__ float sSA[2][BM], sSa[2][BM];
@@ -156,9 +156,9 @@ __global__ __launch_bounds__(256) void gemm_prodg1(
     }
 
     if (g + 2 < NG) {
-      // Одинарний sA означає конфлікт «запис після читання»: швидші хвилі
-      // затерли б плитку, поки повільніші її ще читають. Цей бар'єр і є вся
-      // плата за відмову від подвійного буфера.
+      // A single sA means a "write after read" conflict: faster waves
+      // would overwrite the tile while slower ones still read it. This barrier is the whole
+      // price of giving up the double buffer.
       __syncthreads();
 #pragma unroll
       for (int k = 0; k < PA / 4; ++k) {
@@ -206,7 +206,7 @@ int main(int argc, char** argv) {
   int N = argc > 3 ? atoi(argv[3]) : 17408;
   int K8 = K / 8, NG = K / GS;
   hipDeviceProp_t p; (void)hipGetDeviceProperties(&p, 0);
-  printf("пристрій: %s   M=%d K=%d N=%d (бойовий формат: беззнакові напівбайти + нульові точки)\n",
+  printf("device: %s   M=%d K=%d N=%d (production format: unsigned nibbles + zero points)\n",
          p.name, M, K, N);
 
   std::vector<int> hA((long)M * K8), hB((long)N * K8);
@@ -223,7 +223,7 @@ int main(int argc, char** argv) {
       hSw[(long)n * NG + g] = 0.004f + (rand() % 50) * 1e-5f;
       hZp[(long)n * NG + g] = (float)(rand() % 16);
     }
-  // Похідні суми: Sa' по (рядок, група) і Sq по (стовпець, група).
+  // Derived sums: Sa' over (row, group) and Sq over (column, group).
   for (int m = 0; m < M; ++m)
     for (int g = 0; g < NG; ++g) {
       long s = 0;
@@ -263,7 +263,7 @@ int main(int argc, char** argv) {
     gemm_prodg1<128, 64, 8, 4><<<grd, blk>>>(dA, dB, dSAp, dSw, dZp, dE, dSa, dC, M, N, K);
   hipEventRecord(e1); hipEventSynchronize(e1);
   float ms = 0; hipEventElapsedTime(&ms, e0, e1); ms /= 20;
-  printf("  групові масштаби + одинарний sA: %7.3f мс  %6.2f ТОпс\n", ms,
+  printf("  group scales + single sA: %7.3f ms  %6.2f TOPS\n", ms,
          2.0 * M * N * K / (ms / 1e3) / 1e12);
 
   std::vector<float> hC((long)M * N);
@@ -285,9 +285,9 @@ int main(int argc, char** argv) {
     double got = hC[(long)m * N + n];
     if (fabs(got - ref) / (fabs(ref) + 1e-3) > 1e-4) {
       ++bad;
-      printf("  РОЗБІЖНІСТЬ m=%d n=%d: %.5f проти %.5f\n", m, n, got, ref);
+      printf("  MISMATCH m=%d n=%d: %.5f vs %.5f\n", m, n, got, ref);
     }
   }
-  printf("  правильність: %s\n", bad ? "ПОМИЛКА" : "збігається з прямим рахунком");
+  printf("  correctness: %s\n", bad ? "ERROR" : "matches direct computation");
   return bad ? 1 : 0;
 }

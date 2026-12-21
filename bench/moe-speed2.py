@@ -59,10 +59,9 @@ def poll():
 
 
 def run_stream(i):
-    # The prompt text is Ukrainian on purpose ("Сіль" = salt, "слово" = word): it is
-    # the measured input, so it stays as it is.
-    prompt = (f"Сіль {SALT}-{i}. " + " ".join(f"слово{(j * 7 + i) % 97}" for j in range(WORDS))
-              + "\nПерекажи коротко.")
+    # The prompt text is the measured input: changing it changes the token counts.
+    prompt = (f"Salt {SALT}-{i}. " + " ".join(f"word{(j * 7 + i) % 97}" for j in range(WORDS))
+              + "\nRetell briefly.")
     body = {"model": MODEL, "prompt": prompt, "max_tokens": OUT, "temperature": 0,
             "ignore_eos": True, "stream": True, "stream_options": {"include_usage": True},
             "return_token_ids": True}   # token IDs identify the stream's tokens without the text

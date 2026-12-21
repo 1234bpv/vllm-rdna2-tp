@@ -1,12 +1,12 @@
-// Самодостатній бенчмарк і перевірка ядра 8-бітного квантування активацій
-// для AMD gfx1030 (RDNA2, wave32).
+// Self-contained benchmark and check of the 8-bit activation quantization kernel
+// for AMD gfx1030 (RDNA2, wave32).
 //
-// Формат операндів відповідає схемі квантування ваг exllama з групою GS = 128:
-// - Вхід: X [M, K] у fp16 (__half), суцільний
-// - Виходи:
-//     Aq [M, K/4] int32: по 4 беззнакові байти в слові
-//     Su [M, K/128] float: суми беззнакових байтів по кожній групі
-//     Sa [M, K/128] float: масштаби груп
+// The operand format matches the exllama weight quantization scheme with group GS = 128:
+// - Input: X [M, K] in fp16 (__half), contiguous
+// - Outputs:
+//     Aq [M, K/4] int32: 4 unsigned bytes per word
+//     Su [M, K/128] float: sums of unsigned bytes for each group
+//     Sa [M, K/128] float: group scales
 #include <hip/hip_runtime.h>
 #include <hip/hip_fp16.h>
 #include <cstdio>
@@ -26,9 +26,9 @@
     }                                                                         \
   } while (0)
 
-// Квантування активацій у 8 бітів з масштабом НА ГРУПУ зі 128 значень.
-// Розкладка роботи: ОДНА ХВИЛЯ (32 смуги) на пару (рядок m, група g).
-// У блоці 256 ниток = 8 хвиль.
+// Quantization of activations to 8 bits with a scale PER GROUP of 128 values.
+// Work layout: ONE WAVE (32 lanes) per pair (row m, group g).
+// A block of 256 threads = 8 waves.
 __global__ __launch_bounds__(256) void quant_groups8(
     const __half* __restrict__ X,
     int* __restrict__ Aq,
@@ -43,9 +43,9 @@ __global__ __launch_bounds__(256) void quant_groups8(
   const int m = (int)(wv / NG), g = (int)(wv - (long)m * NG);
   const __half* base = X + (long)m * K + (long)g * GS;
 
-  // 1. Максимум за модулем по групі.
-  // Читання: кожна смуга бере 4 сусідні fp16 через два звертання до __half2.
-  // Хвиля з 32 смуг суцільно покриває 128 елементів = 256 байтів.
+  // 1. Maximum absolute value over the group.
+  // Reads: each lane takes 4 neighbouring fp16 through two __half2 accesses.
+  // A wave of 32 lanes covers 128 elements = 256 bytes contiguously.
   const __half2* b2 = (const __half2*)base;
   __half2 v0 = b2[lane * 2], v1 = b2[lane * 2 + 1];
   float mx = fmaxf(fmaxf(fabsf(__low2float(v0)), fabsf(__high2float(v0))),
@@ -57,12 +57,12 @@ __global__ __launch_bounds__(256) void quant_groups8(
   const float inv = 1.0f / sa;
   if (lane == 0) Sa[(long)m * NG + g] = sa;
 
-  // 2. Пакування у 8 бітів і підсумовування Su.
-  // Перемішування exllama: позиція p слова ваг w несе k = w*8 + shuf[p].
-  // Одному слову ваг w відповідає пара слів активацій:
-  // слово 2w несе shuf[0..3], слово 2w+1 несе shuf[4..7].
-  // Смуга lane пакує слово активацій lane:
-  // w = lane >> 1, половина half = lane & 1.
+  // 2. Packing into 8 bits and summing Su.
+  // exllama shuffle: position p of weight word w holds k = w*8 + shuf[p].
+  // One weight word w corresponds to a pair of activation words:
+  // word 2w holds shuf[0..3], word 2w+1 holds shuf[4..7].
+  // Lane lane packs activation word lane:
+  // w = lane >> 1, half = lane & 1.
   const int shuf[8] = {0, 2, 4, 6, 1, 3, 5, 7};
   const int w = lane >> 1;
   const int half = lane & 1;
@@ -91,13 +91,13 @@ int main(int argc, char** argv) {
   int M = argc > 1 ? atoi(argv[1]) : 2048;
   int K = argc > 2 ? atoi(argv[2]) : 5120;
   if (K % GS != 0) {
-    fprintf(stderr, "Помилка: K (%d) має ділитися на розмір групи GS (%d)\n", K, GS);
+    fprintf(stderr, "Error: K (%d) must be divisible by the group size GS (%d)\n", K, GS);
     return 1;
   }
   const int NG = K / GS;
   const int K4 = K / 4;
 
-  // 1. Генерація випадкових X та обов'язкові канальні викиди
+  // 1. Generation of random X and mandatory channel outliers
   srand(42);
   std::vector<__half> hX((size_t)M * K);
   for (size_t i = 0; i < (size_t)M * K; ++i) {
@@ -105,7 +105,7 @@ int main(int argc, char** argv) {
     hX[i] = __float2half(val);
   }
 
-  // Канальні викиди: множимо 3 стовпці на 40-60
+  // Channel outliers: multiply 3 columns by 40-60
   int outlier_cols[3] = {42 % K, 1234 % K, 3500 % K};
   float outlier_mults[3] = {45.0f, 55.0f, 60.0f};
   for (int c = 0; c < 3; ++c) {
@@ -134,7 +134,7 @@ int main(int argc, char** argv) {
 
   HIP_CHECK(hipMemcpy(dX, hX.data(), x_bytes, hipMemcpyHostToDevice));
 
-  // 2. Запуск ядра: 5 прогрівних, 20 замірюваних ітерацій
+  // 2. Kernel launch: 5 warm-up and 20 measured iterations
   const long hvyl = (long)M * NG;
   const int blokiv = (int)((hvyl + 7) / 8);
 
@@ -159,22 +159,22 @@ int main(int argc, char** argv) {
   HIP_CHECK(hipEventElapsedTime(&total_ms, e0, e1));
   float ms = total_ms / (float)NUM_RUNS;
 
-  // Обчислення пропускної здатності:
-  // Прочитано 2 байти на елемент X (fp16),
-  // Записано 1 байт на елемент Aq (int32 / 4) + масштаби Sa (4 B) + суми Su (4 B) на групу.
+  // Throughput computation:
+  // 2 bytes read per element of X (fp16),
+  // 1 byte written per element of Aq (int32 / 4) + scales Sa (4 B) + sums Su (4 B) per group.
   size_t bytes_read = (size_t)M * K * sizeof(__half);
   size_t bytes_written = (size_t)M * K4 * sizeof(int) + (size_t)M * NG * sizeof(float) * 2;
   size_t total_io_bytes = bytes_read + bytes_written;
   double bw_gbs = ((double)total_io_bytes / 1e9) / ((double)ms / 1000.0);
 
-  printf("=== Квантування активацій у 8 бітів (quant_groups8) ===\n");
-  printf("Конфігурація: M = %d, K = %d, GS = %d, NG = %d (всього груп: %ld)\n",
+  printf("=== Quantization of activations to 8 bits (quant_groups8) ===\n");
+  printf("Configuration: M = %d, K = %d, GS = %d, NG = %d (groups in total: %ld)\n",
          M, K, GS, NG, (long)M * NG);
-  printf("Час виконання (середній за %d ітерацій): %.4f мс\n", NUM_RUNS, ms);
-  printf("Пропускна здатність: %.2f ГБ/с (прочитано %.2f МБ, записано %.2f МБ)\n\n",
+  printf("Execution time (mean over %d iterations): %.4f ms\n", NUM_RUNS, ms);
+  printf("Throughput: %.2f GB/s (read %.2f MB, written %.2f MB)\n\n",
          bw_gbs, (double)bytes_read / 1e6, (double)bytes_written / 1e6);
 
-  // 3. ПЕРЕВІРКА на хості для 8 груп
+  // 3. CHECK on the host for 8 groups
   std::vector<int> hAq((size_t)M * K4);
   std::vector<float> hSu((size_t)M * NG);
   std::vector<float> hSa((size_t)M * NG);
@@ -183,7 +183,7 @@ int main(int argc, char** argv) {
   HIP_CHECK(hipMemcpy(hSu.data(), dSu, su_bytes, hipMemcpyDeviceToHost));
   HIP_CHECK(hipMemcpy(hSa.data(), dSa, sa_bytes, hipMemcpyDeviceToHost));
 
-  printf("=== Перевірка коректності на хості (8 груп) ===\n");
+  printf("=== Correctness check on the host (8 groups) ===\n");
   const int shuf[8] = {0, 2, 4, 6, 1, 3, 5, 7};
 
   struct GroupCoord { int m; int g; };
@@ -207,7 +207,7 @@ int main(int argc, char** argv) {
     const __half* grp_x = hX.data() + (size_t)m * K + (size_t)g * GS;
     const int* grp_aq = hAq.data() + (size_t)m * K4 + (size_t)g * 32;
 
-    // Еталонний розрахунок
+    // Reference computation
     float ref_mx = 0.0f;
     for (int i = 0; i < GS; ++i) {
       ref_mx = fmaxf(ref_mx, fabsf(__half2float(grp_x[i])));
@@ -227,14 +227,14 @@ int main(int argc, char** argv) {
 
     float gpu_sa = hSa[(size_t)m * NG + g];
     if (fabsf(gpu_sa - ref_sa) > 1e-5f * fabsf(ref_sa)) {
-      printf("ПОМИЛКА: група (m=%d, g=%d): Sa gpu=%.8f != ref=%.8f\n",
+      printf("ERROR: group (m=%d, g=%d): Sa gpu=%.8f != ref=%.8f\n",
              m, g, gpu_sa, ref_sa);
       all_match = false;
     }
 
     float gpu_su = hSu[(size_t)m * NG + g];
     if (fabsf(gpu_su - (float)ref_su) > 1e-3f) {
-      printf("ПОМИЛКА: група (m=%d, g=%d): Su gpu=%.1f != ref=%d\n",
+      printf("ERROR: group (m=%d, g=%d): Su gpu=%.1f != ref=%d\n",
              m, g, gpu_su, ref_su);
       all_match = false;
     }
@@ -248,7 +248,7 @@ int main(int argc, char** argv) {
         int k = w * 8 + shuf[j];
         uint8_t expected_byte = ref_u[k];
         if (gpu_byte != expected_byte) {
-          printf("ПОМИЛКА: група (m=%d, g=%d), w=%d, j=%d, k=%d: gpu_byte=%u != ref_u=%u\n",
+          printf("ERROR: group (m=%d, g=%d), w=%d, j=%d, k=%d: gpu_byte=%u != ref_u=%u\n",
                  m, g, w, j, k, gpu_byte, expected_byte);
           grp_bytes_ok = false;
           all_match = false;
@@ -259,19 +259,19 @@ int main(int argc, char** argv) {
     }
 
     if (grp_bytes_ok && fabsf(gpu_sa - ref_sa) <= 1e-5f * fabsf(ref_sa) && fabsf(gpu_su - (float)ref_su) <= 1e-3f) {
-      printf("  Група %zu (m=%4d, g=%2d): збігається з прямим рахунком (sa=%.6f, Su=%.0f)\n",
+      printf("  Group %zu (m=%4d, g=%2d): matches direct computation (sa=%.6f, Su=%.0f)\n",
              idx, m, g, gpu_sa, gpu_su);
     }
   }
 
   if (all_match) {
-    printf("Результат перевірки 8 груп: УСЕ ЗБІГАЄТЬСЯ З ПРЯМИМ РАХУНКОМ\n\n");
+    printf("Result of the check of 8 groups: ALL MATCH DIRECT COMPUTATION\n\n");
   } else {
-    printf("Результат перевірки 8 груп: ПОМИЛКА звірки\n\n");
+    printf("Result of the check of 8 groups: ERROR in the comparison\n\n");
   }
 
-  // 4. Відносна похибка розквантування по всій матриці
-  printf("=== Відносна похибка розквантування по всій матриці ===\n");
+  // 4. Relative dequantization error over the whole matrix
+  printf("=== Relative dequantization error over the whole matrix ===\n");
   double norm_diff_sq = 0.0;
   double norm_orig_sq = 0.0;
 
@@ -298,7 +298,7 @@ int main(int argc, char** argv) {
   }
 
   double rel_err = sqrt(norm_diff_sq) / sqrt(norm_orig_sq);
-  printf("Відносна похибка розквантування ||(u-128)*sa - X|| / ||X||: %.4f%% (%.6e)\n",
+  printf("Relative dequantization error ||(u-128)*sa - X|| / ||X||: %.4f%% (%.6e)\n",
          rel_err * 100.0, rel_err);
 
   HIP_CHECK(hipEventDestroy(e0));

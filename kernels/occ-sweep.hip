@@ -1,22 +1,22 @@
-// Прототип W4A4 GEMM на gfx1030: обидва операнди 4-бітні, добуток через
-// v_dot8_i32_i4 (вбудоване __builtin_amdgcn_sdot8, 8 множень за такт).
+// Prototype of W4A4 GEMM on gfx1030: both operands are 4-bit, the product goes through
+// v_dot8_i32_i4 (the __builtin_amdgcn_sdot8 builtin, 8 multiplications per clock).
 //
-// Розкладка операндів навмисне така сама, як у бойовому шляху AWQ: ваги вже
-// лежать [N, K/8] упаковані по 8 напівбайтів у int32, тобто вздовж K — рівно
-// те, що потрібно добутку. Активації пакуються так само [M, K/8].
+// The operand layout is deliberately the same as in the production AWQ path: the weights
+// already lie as [N, K/8], packed 8 nibbles to an int32, that is, along K, which is exactly
+// what the product needs. The activations are packed the same way, [M, K/8].
 //
-// Масштаби враховано чесно: int32 накопичується в межах ГРУПИ (128 значень
-// уздовж K), потім переводиться у float і множиться на масштаб рядка й
-// групи. Ігнорувати це означало б завищити швидкість.
+// Scales are accounted for honestly: int32 accumulates within a GROUP (128 values
+// along K), then is converted to float and multiplied by the row scale and the group
+// scale. Ignoring this would overstate the speed.
 //
-// ⚠️ Імена в коді латиницею.
+// ⚠️ Names in the code are in Latin script.
 #include <hip/hip_runtime.h>
 #include <cstdio>
 #include <cstdlib>
 #include <vector>
 
-#define GS 128        // розмір групи вздовж K
-#define WORDS (GS/8)  // int32-слів на групу
+#define GS 128        // group size along K
+#define WORDS (GS/8)  // int32 words per group
 
 #include <cmath>
 typedef int int4v __attribute__((ext_vector_type(4)));
@@ -33,12 +33,12 @@ __device__ __forceinline__ void gemm_i4_v13_body(
   const int STM = BM / TM, STN = BN / TN;
   const int tm = tid / STN, tn = tid % STN;
   const int m0 = blockIdx.y * BM, n0 = blockIdx.x * BN;
-  const int PA = BM * 2 * WORDS / nthr;   // скільки слів A на нитку
-  const int PB = BN * 2 * WORDS / nthr;   // скільки слів B на нитку
+  const int PA = BM * 2 * WORDS / nthr;   // number of words of A per thread
+  const int PB = BN * 2 * WORDS / nthr;   // number of words of B per thread
 
   __shared__ __align__(8) int sA[2][BM][2 * WORDS + 2];
   __shared__ __align__(8) int sB[2][BN][2 * WORDS + 2];
-  __shared__ float sAs[2][2][BM];   // [буфер][група в парі][рядок]
+  __shared__ float sAs[2][2][BM];   // [buffer][group in pair][row]
   __shared__ float sBs[2][2][BN];
 
   float fout[TM][TN];
@@ -47,18 +47,18 @@ __device__ __forceinline__ void gemm_i4_v13_body(
 #pragma unroll
     for (int j = 0; j < TN; ++j) fout[i][j] = 0.f;
 
-  // ⚠️ Глобальні читання ШИРОКІ: одне 128-бітне замість чотирьох окремих.
-  // Кожна нитка бере чотири СУСІДНІ слова одного рядка, тож чотири нитки
-  // вкривають рядок суцільно. У LDS запис лишається чотирма словами: крок
-  // рядка там непарний (17), і 128-бітний запис туди не вирівняти, а міняти
-  // крок не можна — на ньому тримається безконфліктність читань у циклі.
-  const int RPT = BM / (nthr / (WORDS / 4));  // рядків на нитку за прохід
+  // ⚠️ Global reads are WIDE: one 128-bit read instead of four separate ones.
+  // Each thread takes four NEIGHBOURING words of one row, so four threads
+  // cover the row contiguously. The write to LDS stays as four words: the row
+  // stride there is odd (17), so a 128-bit write cannot be aligned to it, and the
+  // stride must not change: conflict-free reads in the loop depend on it.
+  const int RPT = BM / (nthr / (WORDS / 4));  // rows per thread per pass
   int4v ra[(PA / 4) > 0 ? (PA / 4) : 1], rb[(PB / 4) > 0 ? (PB / 4) : 1];
   (void)RPT;
 
-  // Перша плитка.
-  const int W4 = 2 * WORDS / 4;          // 128-бітних порцій у рядку
-  const int rowsA = nthr / W4;       // скільки рядків бере блок за прохід
+  // First tile.
+  const int W4 = 2 * WORDS / 4;          // 128-bit chunks in a row
+  const int rowsA = nthr / W4;       // number of rows the block takes per pass
 #pragma unroll
   for (int k = 0; k < PA / 4; ++k) {
     int r = tid / W4 + k * rowsA, w = (tid % W4) * 4;
@@ -86,10 +86,10 @@ __device__ __forceinline__ void gemm_i4_v13_body(
   __syncthreads();
 
   for (int g = 0; g < NG; g += 2) {
-    // ⚠️ g росте НА ДВА, тож `g & 1` було б завжди нулем і ядро читало б
-    // застарілий буфер. Чергувати треба за номером ІТЕРАЦІЇ.
+    // ⚠️ g grows BY TWO, so `g & 1` would always be zero and the kernel would read
+    // a stale buffer. Alternate by the ITERATION number.
     const int cur = (g >> 1) & 1, nxt = cur ^ 1;
-    // Замовляємо наступну плитку ДО рахунку — читання летять паралельно.
+    // Request the next tile BEFORE computing, the reads run in parallel.
     if (g + 2 < NG) {
 #pragma unroll
       for (int k = 0; k < PA / 4; ++k) {
@@ -157,9 +157,9 @@ __device__ __forceinline__ void gemm_i4_v13_body(
 #pragma unroll
         for (int e = 0; e < 4; ++e) sB[nxt][r][w + e] = rb[k][e];
       }
-      // Масштаби наступної пари груп — теж у LDS. Без цього рядка ядро читає
-      // масштаби ПЕРШОЇ пари для всіх груп і рахує неправильно, лишаючись
-      // швидким: саме так і сталося при першій спробі.
+      // Scales of the next pair of groups go to LDS too. Without this line the kernel reads
+      // the scales of the FIRST pair for all groups and computes wrong results while staying
+      // fast: that is exactly what happened on the first attempt.
       for (int t = tid; t < 2 * BM; t += nthr) {
         int gg2 = t / BM, r = t % BM, m = m0 + r;
         sAs[nxt][gg2][r] = (m < M) ? As[(long)m * NG + g + 2 + gg2] : 0.f;
@@ -181,10 +181,10 @@ __device__ __forceinline__ void gemm_i4_v13_body(
     }
 }
 
-// ── Варіант 1: gemm_lds_a ──────────────────────────────────────────────────
-// Прибираємо подвійну буферизацію лише для sA (і масштабів sAs), лишаючи її для sB.
-// Потрібен додатковий бар'єр перед записом нової плитки в sA, оскільки старі дані
-// ще можуть читатися нитками в поточному обчислювальному циклі.
+// ── Variant 1: gemm_lds_a ──────────────────────────────────────────────────
+// Remove double buffering for sA only (and the sAs scales), keeping it for sB.
+// An extra barrier is needed before writing a new tile into sA, since the old data
+// may still be read by threads in the current compute loop.
 template <int BM, int BN, int TM, int TN>
 __device__ __forceinline__ void gemm_lds_a(
     const int* __restrict__ A, const int* __restrict__ B,
@@ -196,12 +196,12 @@ __device__ __forceinline__ void gemm_lds_a(
   const int STM = BM / TM, STN = BN / TN;
   const int tm = tid / STN, tn = tid % STN;
   const int m0 = blockIdx.y * BM, n0 = blockIdx.x * BN;
-  const int PA = BM * 2 * WORDS / nthr;   // скільки слів A на нитку
-  const int PB = BN * 2 * WORDS / nthr;   // скільки слів B на нитку
+  const int PA = BM * 2 * WORDS / nthr;   // number of words of A per thread
+  const int PB = BN * 2 * WORDS / nthr;   // number of words of B per thread
 
   __shared__ __align__(8) int sA[BM][2 * WORDS + 2];
   __shared__ __align__(8) int sB[2][BN][2 * WORDS + 2];
-  __shared__ float sAs[2][BM];   // [група в парі][рядок]
+  __shared__ float sAs[2][BM];   // [group in pair][row]
   __shared__ float sBs[2][2][BN];
 
   float fout[TM][TN];
@@ -214,7 +214,7 @@ __device__ __forceinline__ void gemm_lds_a(
   int4v ra[(PA / 4) > 0 ? (PA / 4) : 1], rb[(PB / 4) > 0 ? (PB / 4) : 1];
   (void)RPT;
 
-  // Перша плитка.
+  // First tile.
   const int W4 = 2 * WORDS / 4;
   const int rowsA = nthr / W4;
 #pragma unroll
@@ -300,7 +300,7 @@ __device__ __forceinline__ void gemm_lds_a(
     }
 
     if (g + 2 < NG) {
-      __syncthreads(); // Бар'єр 1: гарантуємо, що всі нитки завершили читання з sA та sAs
+      __syncthreads(); // Barrier 1: all threads have finished reading sA and sAs
 #pragma unroll
       for (int k = 0; k < PA / 4; ++k) {
         int r = tid / W4 + k * rowsA, w = (tid % W4) * 4;
@@ -321,7 +321,7 @@ __device__ __forceinline__ void gemm_lds_a(
         int gg2 = t / BN, r = t % BN, n = n0 + r;
         sBs[nxt][gg2][r] = (n < N) ? Bs[(long)n * NG + g + 2 + gg2] : 0.f;
       }
-      __syncthreads(); // Бар'єр 2: гарантуємо запис перед наступною ітерацією
+      __syncthreads(); // Barrier 2: the write is done before the next iteration
     }
   }
 
@@ -334,9 +334,9 @@ __device__ __forceinline__ void gemm_lds_a(
     }
 }
 
-// ── Варіант 2: gemm_lds_nopad ──────────────────────────────────────────────
-// Лишаємо подвійну буферизацію, але прибираємо доповнення рядків (+2) у LDS.
-// Рядок має довжину рівно 2*WORDS (32 слова = 128 байтів), що викликає конфлікти банків.
+// ── Variant 2: gemm_lds_nopad ──────────────────────────────────────────────
+// Keep double buffering but remove the row padding (+2) in LDS.
+// A row is exactly 2*WORDS long (32 words = 128 bytes), which causes bank conflicts.
 template <int BM, int BN, int TM, int TN>
 __device__ __forceinline__ void gemm_lds_nopad(
     const int* __restrict__ A, const int* __restrict__ B,
@@ -348,12 +348,12 @@ __device__ __forceinline__ void gemm_lds_nopad(
   const int STM = BM / TM, STN = BN / TN;
   const int tm = tid / STN, tn = tid % STN;
   const int m0 = blockIdx.y * BM, n0 = blockIdx.x * BN;
-  const int PA = BM * 2 * WORDS / nthr;   // скільки слів A на нитку
-  const int PB = BN * 2 * WORDS / nthr;   // скільки слів B на нитку
+  const int PA = BM * 2 * WORDS / nthr;   // number of words of A per thread
+  const int PB = BN * 2 * WORDS / nthr;   // number of words of B per thread
 
   __shared__ __align__(8) int sA[2][BM][2 * WORDS];
   __shared__ __align__(8) int sB[2][BN][2 * WORDS];
-  __shared__ float sAs[2][2][BM];   // [буфер][група в парі][рядок]
+  __shared__ float sAs[2][2][BM];   // [buffer][group in pair][row]
   __shared__ float sBs[2][2][BN];
 
   float fout[TM][TN];
@@ -366,7 +366,7 @@ __device__ __forceinline__ void gemm_lds_nopad(
   int4v ra[(PA / 4) > 0 ? (PA / 4) : 1], rb[(PB / 4) > 0 ? (PB / 4) : 1];
   (void)RPT;
 
-  // Перша плитка.
+  // First tile.
   const int W4 = 2 * WORDS / 4;
   const int rowsA = nthr / W4;
 #pragma unroll
@@ -485,9 +485,9 @@ __device__ __forceinline__ void gemm_lds_nopad(
     }
 }
 
-// ── Варіант 3: gemm_lds_single ─────────────────────────────────────────────
-// Прибираємо подвійну буферизацію для обох sA та sB (і відповідно їх масштабів sAs, sBs).
-// Потрібен бар'єр перед заповненням нової плитки і бар'єр після заповнення.
+// ── Variant 3: gemm_lds_single ─────────────────────────────────────────────
+// Remove double buffering for both sA and sB (and accordingly their scales sAs, sBs).
+// A barrier is needed before filling a new tile and another after filling it.
 template <int BM, int BN, int TM, int TN>
 __device__ __forceinline__ void gemm_lds_single(
     const int* __restrict__ A, const int* __restrict__ B,
@@ -499,12 +499,12 @@ __device__ __forceinline__ void gemm_lds_single(
   const int STM = BM / TM, STN = BN / TN;
   const int tm = tid / STN, tn = tid % STN;
   const int m0 = blockIdx.y * BM, n0 = blockIdx.x * BN;
-  const int PA = BM * 2 * WORDS / nthr;   // скільки слів A на нитку
-  const int PB = BN * 2 * WORDS / nthr;   // скільки слів B на нитку
+  const int PA = BM * 2 * WORDS / nthr;   // number of words of A per thread
+  const int PB = BN * 2 * WORDS / nthr;   // number of words of B per thread
 
   __shared__ __align__(8) int sA[BM][2 * WORDS + 2];
   __shared__ __align__(8) int sB[BN][2 * WORDS + 2];
-  __shared__ float sAs[2][BM];   // [група в парі][рядок]
+  __shared__ float sAs[2][BM];   // [group in pair][row]
   __shared__ float sBs[2][BN];
 
   float fout[TM][TN];
@@ -517,7 +517,7 @@ __device__ __forceinline__ void gemm_lds_single(
   int4v ra[(PA / 4) > 0 ? (PA / 4) : 1], rb[(PB / 4) > 0 ? (PB / 4) : 1];
   (void)RPT;
 
-  // Перша плитка.
+  // First tile.
   const int W4 = 2 * WORDS / 4;
   const int rowsA = nthr / W4;
 #pragma unroll
@@ -602,7 +602,7 @@ __device__ __forceinline__ void gemm_lds_single(
     }
 
     if (g + 2 < NG) {
-      __syncthreads(); // Бар'єр 1: гарантуємо, що всі нитки завершили читання з sA, sB, sAs, sBs
+      __syncthreads(); // Barrier 1: all threads have finished reading sA, sB, sAs, sBs
 #pragma unroll
       for (int k = 0; k < PA / 4; ++k) {
         int r = tid / W4 + k * rowsA, w = (tid % W4) * 4;
@@ -623,7 +623,7 @@ __device__ __forceinline__ void gemm_lds_single(
         int gg2 = t / BN, r = t % BN, n = n0 + r;
         sBs[gg2][r] = (n < N) ? Bs[(long)n * NG + g + 2 + gg2] : 0.f;
       }
-      __syncthreads(); // Бар'єр 2: гарантуємо завершення запису перед наступною ітерацією
+      __syncthreads(); // Barrier 2: the write has finished before the next iteration
     }
   }
 
@@ -636,11 +636,11 @@ __device__ __forceinline__ void gemm_lds_single(
     }
 }
 
-// ── перевірка зайнятості на теперішній межі (52 ТОпс) ───────────────────────
-// Негативний результат «більше хвиль не допомагає» здобуто на межі 37 ТОпс,
-// до перенесення масштабів груп у LDS. Межа зсунулася — переміряємо.
-// Зайнятість обмежуємо атрибутом amdgpu_waves_per_eu(NW, NW): компілятор
-// зобов'язаний укластися у стільки VGPR, щоб NW хвиль на SIMD влізло.
+// ── occupancy check at the current limit (52 TOPS) ───────────────────────
+// The negative result "more waves do not help" was obtained at a limit of 37 TOPS,
+// before the group scales were moved to LDS. The limit has moved, so measure again.
+// Occupancy is limited by the attribute amdgpu_waves_per_eu(NW, NW): the compiler
+// must fit into few enough VGPRs that NW waves per SIMD fit.
 #define KERNEL_OCC(NW)                                                        \
 template <int BM, int BN, int TM, int TN>                                     \
 __global__ __launch_bounds__(256)                                             \
@@ -653,7 +653,7 @@ void gemm_occ##NW(const int* __restrict__ A, const int* __restrict__ B,       \
 KERNEL_OCC(1) KERNEL_OCC(2) KERNEL_OCC(3) KERNEL_OCC(4)
 KERNEL_OCC(6) KERNEL_OCC(8)
 
-// Обгортки для нових варіантів LDS
+// Wrappers for the new LDS variants
 template <int BM, int BN, int TM, int TN>
 __global__ __launch_bounds__(256)
 void gemm_k_lds_a(const int* __restrict__ A, const int* __restrict__ B,
@@ -684,7 +684,7 @@ int main(int argc, char** argv) {
   int N = argc > 3 ? atoi(argv[3]) : 17408;
   int K8 = K / 8, NG = K / GS;
   hipDeviceProp_t p; (void)hipGetDeviceProperties(&p, 0);
-  printf("пристрій: %s   M=%d K=%d N=%d\n", p.name, M, K, N);
+  printf("device: %s   M=%d K=%d N=%d\n", p.name, M, K, N);
 
   std::vector<int> hA((long)M * K8), hB((long)N * K8);
   std::vector<float> hAs((long)M * NG), hBs((long)N * NG);
@@ -703,7 +703,7 @@ int main(int argc, char** argv) {
   hipMemcpy(dAs, hAs.data(), hAs.size() * 4, hipMemcpyHostToDevice);
   hipMemcpy(dBs, hBs.data(), hBs.size() * 4, hipMemcpyHostToDevice);
 
-  // еталон для перевірки правильності: 12 випадкових елементів
+  // reference for the correctness check: 12 random elements
   std::vector<float> hC((long)M * N);
   auto perevir = [&](const char* nazva) {
     hipMemcpy(hC.data(), dC, (long)M * N * 4, hipMemcpyDeviceToHost);
@@ -715,8 +715,8 @@ int main(int argc, char** argv) {
         for (int w = 0; w < WORDS; ++w) {
           unsigned a = hA[(long)i * K8 + g * WORDS + w];
           unsigned b = hB[(long)j * K8 + g * WORDS + w];
-          // ⚠️ ЗНАКОВІ півбайти: v13 — прототип на v_dot8_i32_i4. Беззнаковий
-          // еталон давав розбіжність 0,97, і це була вада приладу, не ядра.
+          // ⚠️ SIGNED nibbles: v13 is a prototype on v_dot8_i32_i4. An unsigned
+          // reference gave a mismatch of 0.97, a defect of the check, not of the kernel.
           for (int n = 0; n < 8; ++n) {
             int av = (a >> (4 * n)) & 15, bv = (b >> (4 * n)) & 15;
             s += (long)((av & 8) ? av - 16 : av) * (long)((bv & 8) ? bv - 16 : bv);
@@ -727,7 +727,7 @@ int main(int argc, char** argv) {
       double e = fabs(acc - hC[(long)i * N + j]) / (fabs(acc) + 1e-9);
       if (e > najg) najg = e;
     }
-    if (najg > 1e-4) printf("   ⚠️ %s: РОЗБІЖНІСТЬ %.3e\n", nazva, najg);
+    if (najg > 1e-4) printf("   ⚠️ %s: MISMATCH %.3e\n", nazva, najg);
     return najg;
   };
 
@@ -742,15 +742,15 @@ int main(int argc, char** argv) {
     for (int i = 0; i < 5; ++i)                                               \
       gemm_occ##NW<128, 64, 8, 4><<<grd, blk>>>(dA,dB,dAs,dBs,dC,M,N,K);      \
     hipDeviceSynchronize();                                                   \
-    double naj = perevir("хвиль=" #NW);                                       \
+    double naj = perevir("waves=" #NW);                                       \
     hipEvent_t e0, e1; hipEventCreate(&e0); hipEventCreate(&e1);              \
     const int rep = 20; hipEventRecord(e0);                                   \
     for (int r = 0; r < rep; ++r)                                             \
       gemm_occ##NW<128, 64, 8, 4><<<grd, blk>>>(dA,dB,dAs,dBs,dC,M,N,K);      \
     hipEventRecord(e1); hipEventSynchronize(e1);                              \
     float ms = 0; hipEventElapsedTime(&ms, e0, e1); ms /= rep;                \
-    printf("  просив %-2d  VGPR %3d  LDS %5zu Б  блоків/CU %d  хвиль/SIMD %.1f"\
-           " : %7.3f мс  %6.2f ТОпс   похибка %.1e\n", NW, fa.numRegs,        \
+    printf("  asked %-2d  VGPR %3d  LDS %5zu B  blocks/CU %d  waves/SIMD %.1f"\
+           " : %7.3f ms  %6.2f TOPS   error %.1e\n", NW, fa.numRegs,          \
            fa.sharedSizeBytes, blocks, blocks * 8 / 4.0, ms,                   \
            2.0 * M * N * K / (ms / 1e3) / 1e12, naj);                         \
   }
@@ -773,13 +773,13 @@ int main(int argc, char** argv) {
       KFUNC<128, 64, 8, 4><<<grd, blk>>>(dA,dB,dAs,dBs,dC,M,N,K);             \
     hipEventRecord(e1); hipEventSynchronize(e1);                              \
     float ms = 0; hipEventElapsedTime(&ms, e0, e1); ms /= rep;                \
-    printf("  %-12s  VGPR %3d  LDS %5zu Б  блоків/CU %d  хвиль/SIMD %.1f"     \
-           " : %7.3f мс  %6.2f ТОпс   похибка %.1e\n", NAME, fa.numRegs,      \
+    printf("  %-12s  VGPR %3d  LDS %5zu B  blocks/CU %d  waves/SIMD %.1f"     \
+           " : %7.3f ms  %6.2f TOPS   error %.1e\n", NAME, fa.numRegs,        \
            fa.sharedSizeBytes, blocks, blocks * 8 / 4.0, ms,                   \
            2.0 * M * N * K / (ms / 1e3) / 1e12, naj);                         \
   }
 
-  printf("\n--- Нові варіанти LDS ---\n");
+  printf("\n--- New LDS variants ---\n");
   PROBA_KERNEL(gemm_k_lds_a, "lds_a")
   PROBA_KERNEL(gemm_k_lds_nopad, "lds_nopad")
   PROBA_KERNEL(gemm_k_lds_single, "lds_single")

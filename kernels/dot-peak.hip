@@ -1,10 +1,10 @@
-// Стеля самих інструкцій добутку на gfx1030: fp16 / int8 / int4.
+// Ceiling of the dot-product instructions themselves on gfx1030: fp16 / int8 / int4.
 //
-// Питання, яке це відокремлює: Triton-ядро int8 дало лише +7% над hipBLASLt
-// fp16 при вдвічі вищій ПАСПОРТНІЙ стелі. Чи винна стеля (тобто драбина не
-// працює на цьому чипі), чи ККД ядра? Тут немає ні пам'яті, ні тайлів —
-// самі інструкції в регістрах, вісім незалежних накопичувачів, щоб залежності
-// не гальмували конвеєр.
+// The question this isolates: the int8 Triton kernel gave only +7% over hipBLASLt
+// fp16 at a twice higher RATED ceiling. Is the ceiling at fault (the ladder does not
+// work on this chip) or the kernel efficiency? No memory and no tiles here, only the
+// instructions on registers, eight independent accumulators, so that dependencies
+// do not stall the pipeline.
 #include <hip/hip_runtime.h>
 #include <cstdio>
 
@@ -42,7 +42,7 @@ int main() {
   hipDeviceProp_t p;
   hipGetDeviceProperties(&p, 0);
   int cu = p.multiProcessorCount;
-  printf("пристрій: %s, CU: %d, такт: %d МГц\n", p.name, cu, p.clockRate / 1000);
+  printf("device: %s, CU: %d, clock: %d MHz\n", p.name, cu, p.clockRate / 1000);
 
   int *seed, *out;
   hipMalloc(&seed, 64 * sizeof(int));
@@ -74,11 +74,11 @@ int main() {
     hipEventSynchronize(e1);
     float ms = 0; hipEventElapsedTime(&ms, e0, e1);
     double sek = ms / 1e3 / rep;
-    // множень = блоки × нитки × ітерації × 8 накопичувачів × MAC на інструкцію
+    // multiplications = blocks × threads × iterations × 8 accumulators × MAC per instruction
     double mnozhen = (double)blocks * block * ITERS * 8 * mac[kind];
-    double tops = mnozhen * 2.0 / sek / 1e12;  // множення+додавання
+    double tops = mnozhen * 2.0 / sek / 1e12;  // multiply+add
     if (kind == 0) baza = tops;
-    printf("  %-24s %7.3f мс   %6.2f ТОпс   ×%.2f\n", nazvy[kind], ms / rep,
+    printf("  %-24s %7.3f ms   %6.2f TOPS   ×%.2f\n", nazvy[kind], ms / rep,
            tops, tops / baza);
   }
   return 0;
