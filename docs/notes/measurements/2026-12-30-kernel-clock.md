@@ -14,7 +14,14 @@ the run, and the table gives its median. "At 1600 MHz" is the measured value mul
 | W4A4, `kernels/int4-prodg1.hip` | 3 | 59.6 | 1840 | 51.8 |
 | fp16, `torch.mm` through hipBLASLt | 3 | 23.4-23.5 | 1833 | 20.5 |
 
-The fp16 value measured earlier at a real 1600 MHz was 20.2 (*N* = 17408), so the conversion by clock is accurate to about 2 %.
+The article uses the measured column: 13.8, 32.6 (median), 59.6 and 23.5.
+
+**Instruction ceilings** of the same day, `kernels/dot-peak.hip`, four runs: 26.8-27.4 TFLOPS for fp16, 54.8-54.9 TOPS for int8, 107.8-109.2 TOPS for
+int4. The calculated ceilings at the limit of 1900 MHz are 29.2, 58.4 and 116.7, so the measured ones are 94 % of them, the same share as at 1600 MHz.
+
+**Against the earlier numbers at a real 1600 MHz.** The converted fp16 value agrees with the earlier 20.2 to about 2 %. The converted W4A8 value is
+12 % above the earlier 25.3 and the converted W4A4 value is 5 % above the earlier 49.3. The kernel files are the same; the cause of the difference has
+not been established. Compare kernels within one series, and do not mix rows of the two.
 
 W4A8 is 2.4 times faster than W4A16 and 1.4 times faster than hipBLASLt fp16.
 
