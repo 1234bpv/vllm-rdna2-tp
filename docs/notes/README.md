@@ -52,6 +52,7 @@ Measurements (`measurements/`):
 - `2026-09-29-moe-35b-a3b-rdna2.md`: Qwen3.5-35B-A3B (MoE) with the native HIP MoE kernel.
 - `2026-10-03-qwen36-35b-a3b.md`: Qwen3.6-35B-A3B on two Navi 21 cards, first bring-up.
 - `2026-10-07-qwen36-config-results.md`: Qwen3.6-35B-A3B configuration for an agent session.
+- `2026-12-30-kernel-clock.md`: W4A16, W4A8, W4A4 and hipBLASLt fp16 on one card at one recorded clock.
 - `known-defects.md`: list of known defects and open questions.
 - `mtp-notes.md`: MTP mechanics, limits and defects.
 - `offload-kv.md`: KV cache offload to system RAM, summary.

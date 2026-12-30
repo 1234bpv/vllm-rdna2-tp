@@ -128,6 +128,10 @@ Unrolling the inner loop, `ds_read_b128` and an 8 × 8 micro-tile were rejected 
 | W4A4 | HIP, int4 activations, `v_dot8`, scale per group | 49.3 | Off: on 9B, perplexity rose by 19.9 %, the cheapest variant still 6.2 % |
 | fp16 | hipBLASLt, unquantized, for reference | 20.2 | |
 
+The W4A16 row was measured without a recorded clock, the other rows at 1600 MHz. On 30 Dec 2026 all four were measured again in one series on one RX 6800
+with a clock limit of 1900 MHz: W4A16 13.8, W4A8 32.6, W4A4 59.6, fp16 23.5. In the same series the chosen tile was 6.8 times faster than 128 × 128 × 32. Record:
+[2026-12-30-kernel-clock.md](notes/measurements/2026-12-30-kernel-clock.md).
+
 ### Matrix-vector kernel
 
 In decode, a linear layer multiplies a matrix by one or a few vectors, so its time is the time to read the weights. For `lm_head` of the 27B model in fp16, with a memory roofline of 3.02 ms

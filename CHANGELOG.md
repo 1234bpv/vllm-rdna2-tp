@@ -13,6 +13,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- `docs/ARCHITECTURE.md` and `docs/notes/measurements/2026-12-30-kernel-clock.md`: the linear-layer kernels measured again at one recorded clock, so W4A16 can be compared with W4A8 and W4A4 directly.
 - The patch, the copies in `src/` and the working notes in `docs/notes/` are in English. In the code of the patch, comments, message strings and the spelling of 47 identifiers that contained Cyrillic letters changed. The numbers in the notes are unchanged; long dashes and arrows became ASCII.
 - `results/make_tables.py` prints `-` instead of a long dash in empty table cells.
 - `docs/RELATED_WORK.md` covers papers and engines next to the public projects. `docs/ARCHITECTURE.md` names the cause of the MTP divergence: the PyTorch generator on HIP splits the sequence by the number of compute units, so different cards draw different values from the same seed.
