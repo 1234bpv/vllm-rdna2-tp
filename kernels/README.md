@@ -25,3 +25,5 @@ For comparison, `torch.mm` in fp16 through hipBLASLt on the same shape
 
 ⚠️ The numbers were measured on an RX 6800 at 1600 MHz. The ceiling is computed as
 clock × compute units × lanes × operations, that is, 1600 MHz × 60 CU × 64 × N.
+A repeat of 30 Dec 2026 at a recorded clock, next to the W4A16 kernel of vLLM, is in
+[2026-12-30-kernel-clock.md](../docs/notes/measurements/2026-12-30-kernel-clock.md).
